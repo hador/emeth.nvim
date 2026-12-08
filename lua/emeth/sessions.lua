@@ -195,6 +195,63 @@ function M.remove(session_id)
   end
 end
 
+---Move an entry to a new id. Used after the T10 resume retry: the entry was
+---keyed by a handle, the retry loaded the session by its durable
+---`agent_session_id`, and the live session now runs on that id — the entry
+---must follow, because every lookup (resume, picker, the active-session delete
+---guard) keys on `session_id`. The durable field is dropped: it now equals the
+---entry id. If another entry already holds the new id (e.g. an import landed
+---first), the rows merge instead of duplicating: the held row keeps its slot,
+---adopts what it lacks from the moved row (a title unless the held one is a
+---user rename, a missing cwd, lineage), takes the later timestamp, and the
+---moved row is dropped.
+---@param session_id string  the id the entry is keyed by today
+---@param new_id string  the id to re-key to
+function M.rekey(session_id, new_id)
+  if type(session_id) ~= "string" or session_id == "" or type(new_id) ~= "string" or new_id == "" then
+    return
+  end
+  if session_id == new_id then
+    return
+  end
+  local entries = read_index()
+  local moved, holder
+  for _, e in ipairs(entries) do
+    if e.session_id == session_id then
+      moved = e
+    elseif e.session_id == new_id and not holder then
+      holder = e
+    end
+  end
+  if not moved then
+    return
+  end
+  if holder then
+    if moved.title and moved.title ~= "" and holder.title_source ~= "user" then
+      holder.title = moved.title
+      holder.title_source = moved.title_source or "auto"
+    end
+    if not holder.cwd and moved.cwd then
+      holder.cwd = moved.cwd
+    end
+    if moved.forked_from and not holder.forked_from then
+      holder.forked_from = moved.forked_from
+    end
+    holder.updated_at = later_iso(holder.updated_at, moved.updated_at)
+    for i, e in ipairs(entries) do
+      if e == moved then
+        table.remove(entries, i)
+        break
+      end
+    end
+  else
+    moved.session_id = new_id
+    moved.agent_session_id = nil
+    moved.updated_at = now_iso()
+  end
+  write_index(entries)
+end
+
 --- Every recorded session, most recent first, regardless of directory. Backs the
 --- cross-directory picker: the agent's own `session/list` is scoped to one cwd,
 --- so this index is the only place that knows the whole set.

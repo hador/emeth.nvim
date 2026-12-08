@@ -268,6 +268,48 @@ local function forget_unloadable(session_id, provider)
   end
 end
 
+---Resume retry (T10). A load can fail because the id we hold is a handle
+---whose binding is gone — the agent-side ledger trimmed its row (§2.3); the
+---failure is retryable and D4 keeps the entry, so nothing is lost. When the
+---entry carries a durable `agent_session_id` that differs from the id tried,
+---retry the load by that id ONCE. On success the live session now runs on the
+---durable id, so re-key the entry to it: the live id then equals the entry id
+---and every id-keyed invariant (the active-session delete guard, the picker,
+---the next resume) holds. Everything else passes through untouched: a
+---connect-stage failure (the agent did not start), an entry without a
+---differing durable id, and a failed retry behave exactly as before — the
+---retry only turns failures into successes, never changes what a failure
+---looks like, and D4 still decides eviction on the original error.
+---@param integration table  the integration loading; its `connect_and_load` is the retry vehicle
+---@param session_id string  the id the entry is keyed by
+---@param cb fun(err: any, stage?: "connect"|"load")
+---@return fun(err: any, stage?: "connect"|"load")
+local function with_resume_retry(integration, session_id, cb)
+  local retried = false
+  return function(err, stage)
+    if not err or retried or stage == "connect" or not integration.connect_and_load then
+      cb(err, stage)
+      return
+    end
+    local entry = require("emeth.sessions").get(session_id)
+    local durable = entry and entry.agent_session_id
+    if type(durable) ~= "string" or durable == "" or durable == session_id then
+      cb(err, stage)
+      return
+    end
+    retried = true
+    integration.connect_and_load(durable, function(rerr)
+      if rerr then
+        -- The retry failed too: report the original failure unchanged.
+        cb(err, stage)
+        return
+      end
+      require("emeth.sessions").rekey(session_id, durable)
+      cb(nil)
+    end)
+  end
+end
+
 ---Connect to a provider, setting up the integration and session.
 ---@param provider string
 ---@param opts? { fresh?: boolean }
@@ -281,7 +323,10 @@ local function connect(provider, opts)
     local last = Sessions.list(vim.fn.getcwd(), provider)[1]
     if last then
       resumed = true
-      integration.connect_and_load(last.session_id, forget_unloadable(last.session_id, provider))
+      integration.connect_and_load(
+        last.session_id,
+        with_resume_retry(integration, last.session_id, forget_unloadable(last.session_id, provider))
+      )
     end
   end
   if not resumed then
@@ -377,14 +422,20 @@ function M.resume(session_id, provider)
       M._set_integration(nil, nil)
     elseif M._integration.load_session then
       ensure_sidebar_open()
-      M._integration.load_session(session_id, forget_unloadable(session_id, provider))
+      M._integration.load_session(
+        session_id,
+        with_resume_retry(M._integration, session_id, forget_unloadable(session_id, provider))
+      )
       return
     end
   end
 
   with_provider(provider, function(resolved)
     local integration = start_integration(resolved)
-    integration.connect_and_load(session_id, forget_unloadable(session_id, resolved))
+    integration.connect_and_load(
+      session_id,
+      with_resume_retry(integration, session_id, forget_unloadable(session_id, resolved))
+    )
   end)
 end
 
