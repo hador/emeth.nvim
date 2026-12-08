@@ -218,7 +218,7 @@ To cancel a running request (or abort a stuck connection), press `<C-c>` in eith
 | `require("emeth").toggle(provider?)` | Toggle sidebar |
 | `require("emeth").zoom()` | Toggle sidebar zoom |
 | `require("emeth").history()` | Pick and resume a previous session |
-| `require("emeth").resume(id, provider?)` | Resume a session by id (in its recorded provider) |
+| `require("emeth").resume(id, provider?, opts?)` | Resume a session by id (in its recorded provider); `opts.on_done(err)` fires when the lifecycle settles |
 | `require("emeth").cancel()` | Cancel current AI request (or abort a stuck connection) |
 | `require("emeth").send_selection()` | Paste the visual selection into the input as a fenced block headed `@path:Lstart-Lend` |
 

@@ -310,6 +310,27 @@ local function with_resume_retry(integration, session_id, cb)
   end
 end
 
+---Wrap a resume callback so an optional `on_done` fires once when the
+---lifecycle settles, after the wrapped callback has run. `with_resume_retry`
+---calls its inner callback exactly once; the one-shot guard just pins that
+---contract against future changes.
+---@param cb fun(err: any, stage?: "connect"|"load")
+---@param on_done fun(err?: any)?
+---@return fun(err: any, stage?: "connect"|"load")
+local function done_cb(cb, on_done)
+  if not on_done then
+    return cb
+  end
+  local fired = false
+  return function(err, stage)
+    cb(err, stage)
+    if not fired then
+      fired = true
+      on_done(err)
+    end
+  end
+end
+
 ---Connect to a provider, setting up the integration and session.
 ---@param provider string
 ---@param opts? { fresh?: boolean }
@@ -406,7 +427,10 @@ end
 ---but targeting a specific session instead of "most recent").
 ---@param session_id string
 ---@param provider? string
-function M.resume(session_id, provider)
+---@param opts? table  `{ on_done?: fun(err?: any) }` — fired once when the
+---resume lifecycle settles (after any retry), for callers that need a
+---completion hook.
+function M.resume(session_id, provider, opts)
   -- A session belongs to the provider that created it. Prefer the recorded
   -- provider (over the caller's hint, over whatever is connected) so resuming by
   -- id never loads it into the wrong agent — which would fail the load and evict
@@ -414,6 +438,7 @@ function M.resume(session_id, provider)
   -- chosen session belongs to a provider other than the connected one.
   local entry = require("emeth.sessions").get(session_id)
   provider = (entry and entry.provider) or provider
+  local on_done = opts and opts.on_done
 
   if M._integration then
     -- Wrong agent connected: tear it down so we rebuild the right one below.
@@ -424,7 +449,7 @@ function M.resume(session_id, provider)
       ensure_sidebar_open()
       M._integration.load_session(
         session_id,
-        with_resume_retry(M._integration, session_id, forget_unloadable(session_id, provider))
+        with_resume_retry(M._integration, session_id, done_cb(forget_unloadable(session_id, provider), on_done))
       )
       return
     end
@@ -434,7 +459,7 @@ function M.resume(session_id, provider)
     local integration = start_integration(resolved)
     integration.connect_and_load(
       session_id,
-      with_resume_retry(integration, session_id, forget_unloadable(session_id, resolved))
+      with_resume_retry(integration, session_id, done_cb(forget_unloadable(session_id, resolved), on_done))
     )
   end)
 end

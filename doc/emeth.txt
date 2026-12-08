@@ -243,9 +243,11 @@ require("emeth").zoom()                                        *emeth.zoom()*
 require("emeth").history()                                  *emeth.history()*
   Pick and resume a previous session. See |:EmethHistory|.
 
-require("emeth").resume({id}, {provider?})                   *emeth.resume()*
+require("emeth").resume({id}, {provider?}, {opts?})          *emeth.resume()*
   Resume session {id}. Its recorded provider wins over {provider}; a running
-  integration of another provider is replaced.
+  integration of another provider is replaced. {opts} is optional; the only
+  key today is `on_done` — a function called once with the load error (or nil)
+  when the resume lifecycle settles (after any retry).
 
 require("emeth").cancel()                                    *emeth.cancel()*
   Cancel the current AI request, or abort an in-progress connection if the

@@ -136,6 +136,75 @@ h.describe("resume retry via agent_session_id", function()
     h.is_true(Sessions.get(rec.handle) ~= nil, "the entry survives untouched")
   end)
 
+  h.it("opts.on_done fires exactly once when the lifecycle settles, with the final error", function()
+    -- Success after a retry: one call, nil error.
+    local rec = { load_ids = {}, retry_ids = {} }
+    emeth._set_integration({
+      load_session = function(sid, cb)
+        rec.load_ids[#rec.load_ids + 1] = sid
+        rec.load_cb = cb
+      end,
+      connect_and_load = function(sid, cb)
+        rec.retry_ids[#rec.retry_ids + 1] = sid
+        cb(nil)
+      end,
+      disconnect = function() end,
+    }, "openclaw")
+    n = n + 1
+    local handle = "sess-t10-" .. n
+    Sessions.save({
+      session_id = handle,
+      provider = "openclaw",
+      cwd = vim.fn.getcwd(),
+      agent_session_id = "agent:main:proj-t10-" .. n,
+    })
+    -- NB: count calls explicitly, not by appending — a successful retry
+    -- delivers `nil`, and `t[#t + 1] = nil` is a no-op that never grows the
+    -- table, so an append-style log would silently report zero calls.
+    local done_calls, last_err = 0, nil
+    emeth.resume(handle, "openclaw", {
+      on_done = function(err)
+        done_calls = done_calls + 1
+        last_err = err
+      end,
+    })
+    h.eq(0, done_calls, "not fired before the load settles")
+    rec.load_cb(GATEWAY_ERR, "load")
+    h.eq(1, #rec.retry_ids, "the retry happened")
+    h.eq(1, done_calls, "on_done fires exactly once across a retry")
+    h.is_nil(last_err, "the final error is nil after a successful retry")
+    emeth._set_integration(nil, nil)
+
+    -- Failure without a durable id (no retry): the error reaches on_done.
+    local retry2 = {}
+    emeth._set_integration({
+      load_session = function(sid, cb)
+        rec.load_ids[#rec.load_ids + 1] = sid
+        rec.load_cb = cb
+      end,
+      connect_and_load = function(sid, cb)
+        retry2[#retry2 + 1] = sid
+        cb(GATEWAY_ERR)
+      end,
+      disconnect = function() end,
+    }, "openclaw")
+    n = n + 1
+    local handle2 = "sess-t10-" .. n
+    Sessions.save({ session_id = handle2, provider = "openclaw", cwd = vim.fn.getcwd() })
+    local done2, err2 = 0, nil
+    emeth.resume(handle2, "openclaw", {
+      on_done = function(err)
+        done2 = done2 + 1
+        err2 = err
+      end,
+    })
+    rec.load_cb(GATEWAY_ERR, "load")
+    h.eq(0, #retry2, "no retry without a durable id")
+    h.eq(1, done2, "on_done fires on failure too")
+    h.eq(GATEWAY_ERR, err2, "the load error reaches on_done")
+    emeth._set_integration(nil, nil)
+  end)
+
   -- resume opened a real sidebar; close it so later files in the suite start clean.
   emeth.close()
 end)
