@@ -1,7 +1,7 @@
 # Agent Guide — emeth.nvim
 
 ACP (Agent Client Protocol) chat sidebar for Neovim ≥ 0.10. Talks to coding agents
-(claude-code, gemini-cli, goose, codex, kiro-cli, opencode) as ACP clients: they are
+(claude-code, gemini-cli, goose, codex, kiro-cli, opencode, openclaw) as ACP clients: they are
 spawned as subprocesses, communicate over JSON-RPC, and emeth renders their transcripts
 in a split sidebar with an edit-able input buffer.
 
@@ -72,8 +72,10 @@ resumed), `health.lua` (provider PATH check; `:checkhealth emeth` resolves to
 ### ACP core (`lua/emeth/acp/`)
 
 - `init.lua` — provider registry `M.config.providers` (each: required `command`,
-  optional `args`, `env`, `pass_env`, `auth_method`, `capabilities`, `capabilities_meta`),
-  plus `debug` and `auto_approve_tools` (default **false**).
+  optional `args`, `env`, `pass_env`, `auth_method`, `capabilities`, `capabilities_meta`,
+  `unloadable` — a failed load evicts the index entry only when the predicate calls the error
+  definitive; without one, any failed load evicts), plus `debug` and `auto_approve_tools`
+  (default **false**).
 - `client.lua` — JSON-RPC transport and session methods: `initialize`, `authenticate`,
   `session/new`, `session/load`, `session/prompt`, `session/cancel` (notification),
   `session/close`, `session/delete`, `session/fork`, `session/set_config_option`, plus
@@ -81,7 +83,8 @@ resumed), `health.lua` (provider PATH check; `:checkhealth emeth` resolves to
   `elicitation/create`, `fs/read_text_file`, `fs/write_text_file`, with fallback routing
   to provider extension `on_request`/`on_notification`.
 - `session.lua` — `Session` class: lifecycle, event emitter
-  (`on` events: `update`, `notification`, `file_written`, `permission`, `elicitation`).
+  (`on` events: `update`, `notification`, `file_written`, `permission`, `elicitation`, `boundary`,
+  `exit`).
 - `elicitation.lua` — elicitation schema logic (pure spec, no UI knowledge).
 - `types.lua` — `---@meta` type definitions for the protocol.
 
@@ -90,16 +93,27 @@ resumed), `health.lua` (provider PATH check; `:checkhealth emeth` resolves to
 `acp.lua` is the generic glue: `M.setup_integration(view, session) → integration`,
 assigned to `view.integration`. Its return table provides `connect`, `load_session`,
 `connect_and_load`, `new_session`, `fork`, `rewind(meta)`, `disconnect`, `cancel`,
-`resync_winbar`, `session_id`, plus the extension setters (`set_transform_update`,
+`resync_winbar`, `session_id`, `is_busy` (whether a `session/prompt` is in flight), plus the
+extension setters (`set_transform_update`,
 `set_transform_elicitation`, `set_steering`) that a provider extension populates and `set_steer_state`
-(moves a queued steer marker). README "Calls and events available to extensions" is the public surface for
+(moves a queued steer marker). Session boundaries (`new_session`, `load_session`) also call
+`Winbar.clear_context()`, so a stale context % never survives into the next session. README "Calls and
+events available to extensions" is the public surface for
 extensions; keep it in sync when any of these change.
 
 Provider extensions are **optional hooks** loaded from
 `lua/emeth/integrations/<provider>.lua` (only `claude-code.lua`, `opencode.lua`,
-`kiro-cli.lua` exist): `setup(session, view) → cleanup`, `build_session_meta(emeth_config, kind)`,
-`format_mode(mode_id)`, `format_model(model_id)`. Extensions may also register in-place
+`kiro-cli.lua`, `openclaw.lua` exist): `setup(session, view) → cleanup`,
+`build_session_meta(emeth_config, kind)`, `format_mode(mode_id)`, `format_model(model_id)`,
+`winbar_parts(session)` (extra bare parts between the winbar's provider name and the session title).
+Extensions may also register in-place
 transforms (`set_transform_update` / `set_transform_elicitation`) or steering (`set_steering`) during `setup`.
+The bundled `openclaw.lua` proposes a deterministic per-project Gateway session key on `session/new`
+(the Gateway reattaches to the project's session instead of orphaning it), records the handle→key
+binding in the index at the session's `boundary` event (`agent_session_id`), registers `/new-thread`
+(a fresh unique thread in the same project), contributes the winbar's agent name and thinking level
+via `winbar_parts`, and exports a `session_store` marked `always_valid` — the Gateway holds the
+history, so `session/load` alone decides resumability (there is deliberately no rewind surface).
 The generic layer knows only this shape — it knows nothing about specific agents.
 
 Split-out submodules: `acp_updates.lua` (one handler per `sessionUpdate` type),
@@ -139,11 +153,15 @@ Split-out submodules: `acp_updates.lua` (one handler per `sessionUpdate` type),
   It works by overriding the *global* `vim.paste` while the view is up — teardown must
   restore the true original (tracked so re-install wraps the original, not a wrapper).
 - **Session index** is `stdpath("state")/emeth/sessions.json` (`sessions.lua`), entries:
-  `{ session_id, provider, cwd, title?, title_source?, forked_from?, created_at,
+  `{ session_id, provider, cwd, title?, title_source?, forked_from?, agent_session_id?, created_at,
   updated_at }` (entries written before workspace roots were removed may still carry
-  an ignored `additional_directories`). `forked_from` is **write-once** (lineage must survive
-  later lazy saves). It is the *only* cross-directory source of sessions — the agent's
-  own `session/list` is per-cwd and needs a live connection.
+  an ignored `additional_directories`). `forked_from` and `agent_session_id` are **write-once**
+  (lineage and the durable provider-side id must survive later lazy saves). It is the *only*
+  cross-directory source of sessions — the agent's own `session/list` is per-cwd and needs a live
+  connection. `M.import` also matches a row against an entry's `agent_session_id` (provider-scoped),
+  so an agent-side list row merges into its handle-keyed entry instead of duplicating it; and the
+  resume retry re-keys an entry onto its durable id via `M.rekey` when a handle-keyed load fails and
+  the retry by that id succeeds.
 - **Tests share one process.** `tests/minimal_init.lua` sandboxes
   `XDG_STATE_HOME`/`XDG_DATA_HOME`/`XDG_CACHE_HOME` to a temp dir — but `stdpath("config")`
   is *not* sandboxed; don't write there in tests. `tests/acp_harness.lua` mutates
