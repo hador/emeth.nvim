@@ -380,6 +380,187 @@ h.describe("openclaw extension module", function()
 
   vim.fn.delete(sandbox, "rf")
 end)
+
+-- ── The tool-call title transform ────────────────────────────────
+-- The bridge's `formatToolTitle` packs an argument dump into
+-- `tool_call.title` (`<tool>: <key>: <value>, ...`, values truncated at 100
+-- chars with a literal `...`) and never re-sends it on `tool_call_update`;
+-- the generic renderer reads the title as the invocation verbatim, so a dump
+-- repeats its truncated command in header and body. The transform reduces
+-- dumps to their tool-name portion. Title shape verified against the 2026.12
+-- bundle's server chunk (`formatToolTitle` and the agent-event translator).
+
+h.describe("openclaw tool-call title transform", function()
+  local transform = OC._transform_update
+
+  h.it("is exported as a function", function()
+    h.eq("function", type(transform))
+  end)
+
+  h.it("reduces a bridge argument dump to its tool name", function()
+    local u = {
+      sessionUpdate = "tool_call",
+      toolCallId = "t1",
+      title = "exec: command: make test && echo done",
+      rawInput = { command = "make test && echo done" },
+      kind = "execute",
+    }
+    transform(u)
+    h.eq("exec", u.title, "the dump collapses to the tool name")
+    h.eq("make test && echo done", u.rawInput.command, "rawInput rides along untouched")
+    h.eq("execute", u.kind, "kind untouched")
+  end)
+
+  h.it("mirrors the real bridge format: multi-arg dump, 100-char truncation", function()
+    -- formatToolTitle: `${name}: ${entries.map(([k, v]) => `${k}: ${v.length > 100 ? truncate(v, 100) + "..." : v}`).join(", ")}`
+    local long = string.rep("x", 150)
+    local u = {
+      sessionUpdate = "tool_call",
+      title = ("read: path: /tmp/f, limit: %s..."):format(long:sub(1, 100)),
+    }
+    transform(u)
+    h.eq("read", u.title)
+  end)
+
+  h.it("leaves a bare tool-name title (no args) alone", function()
+    -- formatToolTitle returns the bare name when args are empty: already clean.
+    local u = { sessionUpdate = "tool_call", title = "canvas" }
+    transform(u)
+    h.eq("canvas", u.title)
+  end)
+
+  h.it("passes titles without the dump shape through unchanged", function()
+    local cases = {
+      "Read the config file", -- no colon at all
+      "Fix bug: in the login flow", -- prefix carries spaces: not identifier-shaped
+      "foo:bar", -- colon without the bridge's separating space
+      "A longer title: yes", -- multi-word prefix
+    }
+    for _, title in ipairs(cases) do
+      local u = { sessionUpdate = "tool_call", title = title }
+      transform(u)
+      h.eq(title, u.title, "unchanged: " .. title)
+    end
+  end)
+
+  h.it("reduces an identifier-prefixed title even when it is not a dump", function()
+    -- Documented boundary: `Word: rest` opens like the dump. The args still
+    -- reach the card through rawInput, so this degrades gracefully.
+    local u = { sessionUpdate = "tool_call", title = "Notes: see the README" }
+    transform(u)
+    h.eq("Notes", u.title)
+  end)
+
+  h.it("is nil/empty-safe", function()
+    local no_title = { sessionUpdate = "tool_call" }
+    transform(no_title)
+    h.is_nil(no_title.title, "a title-less tool_call survives")
+
+    local empty = { sessionUpdate = "tool_call", title = "" }
+    transform(empty)
+    h.eq("", empty.title)
+
+    local wrong_type = { sessionUpdate = "tool_call", title = 42 }
+    transform(wrong_type)
+    h.eq(42, wrong_type.title, "a non-string title is left alone")
+
+    transform(nil) -- never raises
+  end)
+
+  h.it("leaves a title-less tool_call_update alone", function()
+    -- The bridge never re-sends a title on updates; status/output must pass.
+    local u = {
+      sessionUpdate = "tool_call_update",
+      toolCallId = "t1",
+      status = "completed",
+      rawOutput = "done",
+    }
+    transform(u)
+    h.is_nil(u.title)
+    h.eq("completed", u.status)
+  end)
+
+  h.it("normalizes a dump title if an update ever re-sends one", function()
+    local u = { sessionUpdate = "tool_call_update", toolCallId = "t1", title = "exec: command: ls" }
+    transform(u)
+    h.eq("exec", u.title)
+  end)
+
+  h.it("never touches other update kinds", function()
+    local u = { sessionUpdate = "agent_message_chunk", content = { type = "text", text = "hi" } }
+    transform(u)
+    h.is_nil(u.title)
+  end)
+
+  h.it("is idempotent", function()
+    local u = { sessionUpdate = "tool_call", title = "exec: command: ls" }
+    transform(u)
+    transform(u)
+    h.eq("exec", u.title)
+  end)
+
+  h.it("setup registers it on the integration and cleanup clears it", function()
+    local session = fake_session()
+    local view = fake_view()
+    local registered, cleared = {}, 0
+    view.integration.set_transform_update = function(fn)
+      if fn == nil then
+        cleared = cleared + 1
+      else
+        registered[#registered + 1] = fn
+      end
+    end
+    local cleanup = OC.setup(session, view)
+    h.eq(1, #registered, "setup registers exactly one transform")
+    local u = { sessionUpdate = "tool_call", title = "exec: command: ls" }
+    registered[1](u)
+    h.eq("exec", u.title, "the registered function is the normalizer")
+    cleanup()
+    h.eq(1, cleared, "cleanup unregisters the transform")
+  end)
+
+  h.it("renders as a clean card: tool-name header, full command in the body", function()
+    -- End-to-end shape with what acp_updates stores after the transform ran:
+    -- the (normalized) update rides as metadata.tool_call; the item's name
+    -- comes from `kind`. Long command: the header shows `exec: <first 100>…`,
+    -- the body the complete command fenced as bash + the tool output.
+    local Message = require("emeth.message")
+    local Render = require("emeth.ui.render")
+    local cmd = string.rep("echo step; ", 12) .. "echo done" -- 122 chars
+    h.is_true(#cmd > 100, "the command must outlast the header clamp")
+
+    local msg = Message:new("assistant", {
+      type = "tool_use",
+      name = "execute", -- kind wins over title in acp_updates
+      id = "t1",
+      input = { command = cmd },
+      status = "completed",
+    }, {
+      _expanded = true,
+      tool_call = {
+        sessionUpdate = "tool_call",
+        toolCallId = "t1",
+        title = "exec", -- post-transform
+        status = "completed",
+        kind = "execute",
+        rawInput = { command = cmd },
+        content = { { type = "content", content = { type = "text", text = "all done" } } },
+      },
+    })
+
+    local all = ""
+    for _, l in ipairs(Render.render_message(msg, {})) do
+      all = all .. tostring(l) .. "\n"
+    end
+
+    h.is_true(all:find("exec: " .. cmd:sub(1, 100), 1, true) ~= nil, "header: tool name + clamped command")
+    h.is_true(all:find("command: ", 1, true) == nil, "the dump's `command:` key is gone")
+    h.is_true(all:find("```bash", 1, true) ~= nil, "the body fences the invocation as bash")
+    h.is_true(all:find(cmd, 1, true) ~= nil, "the body carries the complete command")
+    h.is_true(all:find("all done", 1, true) ~= nil, "the body carries the tool output")
+  end)
+end)
+
 -- ── The winbar_parts hook ──────────────────────────────────────
 -- Left-segment part derivation (design D4): the agent from four sources in a
 -- fixed order, the thinking level from the thought_level option with a

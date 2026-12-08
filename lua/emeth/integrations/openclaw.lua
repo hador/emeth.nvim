@@ -180,6 +180,54 @@ function M.winbar_parts(session)
   return parts
 end
 
+-- ── Tool-call title transform ────────────────────────────────────
+-- The bridge's `formatToolTitle` fills `tool_call.title` with an argument
+-- dump -- `<tool>: <key>: <value>, ...`, every value truncated to 100
+-- characters with a literal `...` -- and never re-sends a title on
+-- `tool_call_update`. The generic renderer assumes the title is the
+-- invocation verbatim (true for claude-code, where the shell tool hands the
+-- whole command as its title), so a dump prints its truncated command twice
+-- on the header row and a third time in the expanded body.
+--
+-- The repair lives here, not in the renderer: reduce a dump to its tool-name
+-- portion and the generic card reads `<icon> <tool>: <param>` -- the param
+-- at full length from `rawInput`, the complete invocation fenced in the
+-- body. Titles that don't open with the dump shape pass through untouched,
+-- so a future bridge that sends real titles degrades to today's behavior,
+-- never worse. A good title of the form `Word: rest` is still reduced to
+-- `Word`; the call's args reach the card through `rawInput` either way.
+--
+-- The transform seam runs on every update the integration consumes --
+-- replayed history included -- before handler dispatch, so auto-expand
+-- rules (openclaw defines none today) would see the normalized title too.
+---@param update table
+local function transform_update(update)
+  if type(update) ~= "table" then
+    return
+  end
+  local session_update = update.sessionUpdate
+  -- Only tool cards carry a title; `tool_call_update` is covered too so a
+  -- bridge that ever re-sends a title there can't reintroduce the dump
+  -- through the merge path (a title overwrites the item's name there).
+  if session_update ~= "tool_call" and session_update ~= "tool_call_update" then
+    return
+  end
+  local title = update.title
+  if type(title) ~= "string" or title == "" then
+    return
+  end
+  -- The bridge separates the tool name from the dump with exactly ": ", and
+  -- tool names are identifier-shaped; a title that doesn't open that way is
+  -- not a dump and stays as-is.
+  local name = title:match("^([%w_%-]+): ")
+  if name then
+    update.title = name
+  end
+end
+
+-- Exposed for testing.
+M._transform_update = transform_update
+
 ---Hook openclaw behaviour into the ACP integration.
 ---@param session acp.Session
 ---@param view chat_ui.ChatView
@@ -219,9 +267,18 @@ function M.setup(session, view)
     end,
   })
 
+  -- Tool-call titles arrive as the bridge's argument dump; normalize them to
+  -- the tool name so the generic renderer's cards read cleanly (see above).
+  if view.integration and view.integration.set_transform_update then
+    view.integration.set_transform_update(transform_update)
+  end
+
   return function()
     session:off("boundary", on_boundary)
     Commands.unregister("new-thread")
+    if view.integration and view.integration.set_transform_update then
+      view.integration.set_transform_update(nil)
+    end
     fresh_pending = false
     pending_key = nil
   end
