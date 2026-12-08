@@ -26,3 +26,116 @@ h.describe("emeth.open without a provider", function()
     h.is_nil(emeth._integration, "a cancelled pick must not connect anything")
   end)
 end)
+
+-- T10: the resume retry. A load-stage failure on an entry whose durable
+-- `agent_session_id` differs from the entry id retries the load by that id
+-- once; success re-keys the entry to it. Driven through `emeth.resume` with a
+-- stub integration -- the same pattern test_openclaw_provider.lua uses for
+-- `forget_unloadable`.
+h.describe("resume retry via agent_session_id", function()
+  local Sessions = require("emeth.sessions")
+
+  -- The trimmed-handle failure class (§2.3): retryable, kept by D4.
+  local GATEWAY_ERR = {
+    code = -32000,
+    message = "Could not load this session's Gateway history. Reconnect to the Gateway and reload the session.",
+  }
+  local UNKNOWN_ERR = { code = -32000, message = "Session sess-t10-gone not found" }
+
+  local n = 0
+  ---Seed a handle-keyed openclaw entry, resume it against a stub integration,
+  ---and answer the load with `first_err`/`first_stage`. The stub's
+  ---connect_and_load -- the retry vehicle -- answers with `retry_err` at once.
+  ---@param first_err any  the error the first load answers with
+  ---@param first_stage "connect"|"load"|nil
+  ---@param retry_err any  the error the retry answers with (nil = success)
+  ---@param durable? string|false  the entry's agent_session_id; `false` seeds none, `"@same"` seeds the handle itself
+  ---@return table rec  { handle, key, load_ids, retry_ids }
+  local function drive(first_err, first_stage, retry_err, durable)
+    local rec = { load_ids = {}, retry_ids = {} }
+    emeth._set_integration({
+      -- Dot-call: the integration's methods take (session_id, cb) directly.
+      load_session = function(sid, cb)
+        rec.load_ids[#rec.load_ids + 1] = sid
+        rec.load_cb = cb
+      end,
+      connect_and_load = function(sid, cb)
+        rec.retry_ids[#rec.retry_ids + 1] = sid
+        cb(retry_err)
+      end,
+      disconnect = function() end,
+    }, "openclaw")
+    n = n + 1
+    local handle = "sess-t10-" .. n
+    local key
+    if durable == false then
+      key = nil
+    elseif durable == "@same" then
+      key = handle
+    else
+      key = durable or ("agent:main:proj-t10-" .. n)
+    end
+    Sessions.save({ session_id = handle, provider = "openclaw", cwd = vim.fn.getcwd(), agent_session_id = key })
+    emeth.resume(handle, "openclaw")
+    h.eq(1, #rec.load_ids, "resume loads by the entry's own id")
+    h.eq(handle, rec.load_ids[1])
+    rec.load_cb(first_err, first_stage)
+    emeth._set_integration(nil, nil)
+    rec.handle = handle
+    rec.key = key
+    return rec
+  end
+
+  h.it("a load-stage failure retries once by the durable id and re-keys the entry on success", function()
+    local rec = drive(GATEWAY_ERR, "load", nil)
+    h.eq(1, #rec.retry_ids, "exactly one retry")
+    h.eq(rec.key, rec.retry_ids[1], "the retry loads by the durable agent_session_id")
+    h.is_nil(Sessions.get(rec.handle), "the handle-keyed row is gone")
+    local e = Sessions.get(rec.key)
+    h.is_true(e ~= nil, "the entry survives under the durable key")
+    h.eq("openclaw", e.provider, "provider is unchanged")
+    h.is_true(e.cwd ~= nil, "the entry keeps its cwd")
+    h.is_nil(e.agent_session_id, "the durable field now equals the entry id")
+  end)
+
+  h.it("a successful load never retries", function()
+    local rec = drive(nil, nil, nil)
+    h.eq(0, #rec.retry_ids, "success is not retried")
+    h.is_true(Sessions.get(rec.handle) ~= nil, "the entry stays keyed by its own id")
+    h.is_nil(Sessions.get(rec.key))
+  end)
+
+  h.it("a failed retry keeps the entry exactly as before the retry landed (D4)", function()
+    local rec = drive(GATEWAY_ERR, "load", GATEWAY_ERR)
+    h.eq(1, #rec.retry_ids, "the one retry happens and is not repeated")
+    h.is_true(Sessions.get(rec.handle) ~= nil, "a retryable failure keeps the entry")
+    h.is_nil(Sessions.get(rec.key), "no re-key on failure")
+  end)
+
+  h.it("a definitive failure still evicts after a failed retry: the failure path is unchanged", function()
+    local rec = drive(UNKNOWN_ERR, "load", GATEWAY_ERR)
+    h.eq(1, #rec.retry_ids, "even a definitive failure gets the one retry")
+    h.is_nil(Sessions.get(rec.handle), "D4 evicts on the original definitive error")
+  end)
+
+  h.it("a connect-stage failure never retries: the agent simply did not start", function()
+    local rec = drive(GATEWAY_ERR, "connect", nil)
+    h.eq(0, #rec.retry_ids, "no retry when the agent failed to start")
+    h.is_true(Sessions.get(rec.handle) ~= nil, "the entry survives")
+  end)
+
+  h.it("an entry without a durable id never retries", function()
+    local rec = drive(GATEWAY_ERR, "load", nil, false)
+    h.eq(0, #rec.retry_ids)
+    h.is_true(Sessions.get(rec.handle) ~= nil, "the entry survives untouched")
+  end)
+
+  h.it("an entry whose durable id equals its session id never retries", function()
+    local rec = drive(GATEWAY_ERR, "load", nil, "@same")
+    h.eq(0, #rec.retry_ids)
+    h.is_true(Sessions.get(rec.handle) ~= nil, "the entry survives untouched")
+  end)
+
+  -- resume opened a real sidebar; close it so later files in the suite start clean.
+  emeth.close()
+end)

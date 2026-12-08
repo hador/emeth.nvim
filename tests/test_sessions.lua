@@ -264,6 +264,83 @@ h.describe("Sessions.import", function()
   end)
 end)
 
+h.describe("Sessions.rekey", function()
+  h.it("moves the entry to the new id with its metadata and drops agent_session_id", function()
+    reset()
+    Sessions.save({
+      session_id = "h1",
+      provider = "openclaw",
+      cwd = "/proj",
+      title = "T",
+      agent_session_id = "agent:main:proj-aaa",
+    })
+    Sessions.rekey("h1", "agent:main:proj-aaa")
+    h.is_nil(Sessions.get("h1"), "the old key is gone")
+    local e = Sessions.get("agent:main:proj-aaa")
+    h.is_true(e ~= nil, "the entry survives under the new id")
+    h.eq("openclaw", e.provider)
+    h.eq("/proj", e.cwd)
+    h.eq("T", e.title)
+    h.is_true(e.created_at ~= nil, "created_at survives")
+    h.is_nil(e.agent_session_id, "the durable field now equals the entry id")
+  end)
+
+  h.it("is a no-op for an unknown id or an unchanged id", function()
+    reset()
+    Sessions.save({ session_id = "s1", provider = "test", cwd = "/tmp" })
+    Sessions.rekey("nope", "other")
+    Sessions.rekey("s1", "s1")
+    Sessions.rekey(nil, "other")
+    Sessions.rekey("s1", "")
+    h.eq(1, #Sessions.list_all("test"), "nothing moved, nothing duplicated")
+    h.is_true(Sessions.get("s1") ~= nil)
+    h.is_nil(Sessions.get("other"))
+  end)
+
+  h.it("merges into an entry that already holds the new id, without duplicating", function()
+    reset()
+    Sessions.save({
+      session_id = "h1",
+      provider = "openclaw",
+      cwd = "/proj",
+      title = "local title",
+      forked_from = "p",
+      agent_session_id = "K",
+    })
+    -- An entry already holds the durable key (e.g. a key-keyed row from an
+    -- earlier re-key): it holds the slot, has no cwd and no lineage.
+    Sessions.save({ session_id = "K", provider = "openclaw" })
+    Sessions.rekey("h1", "K")
+    h.is_nil(Sessions.get("h1"), "the moved row is dropped")
+    h.eq(1, #Sessions.list_all("openclaw"), "one row, not two")
+    local e = Sessions.get("K")
+    h.is_true(e ~= nil)
+    h.eq("local title", e.title, "the moved row's title wins, as in an import")
+    h.eq("/proj", e.cwd, "the held row adopts a cwd it lacks")
+    h.eq("p", e.forked_from, "lineage fills what the held row lacks")
+  end)
+
+  h.it("never overwrites a user rename when merging", function()
+    reset()
+    Sessions.save({ session_id = "h1", provider = "openclaw", cwd = "/proj", title = "auto", agent_session_id = "K" })
+    Sessions.save({ session_id = "K", provider = "openclaw" })
+    Sessions.update_title("K", "Mine", "user")
+    Sessions.rekey("h1", "K")
+    h.eq("Mine", Sessions.get("K").title)
+    h.eq("user", Sessions.get("K").title_source)
+  end)
+
+  h.it("fills only what the held row lacks: an existing title and cwd stay", function()
+    reset()
+    Sessions.save({ session_id = "h1", provider = "openclaw", cwd = "/proj", agent_session_id = "K" })
+    Sessions.save({ session_id = "K", provider = "openclaw", cwd = "/kept", title = "held" })
+    Sessions.rekey("h1", "K")
+    local e = Sessions.get("K")
+    h.eq("held", e.title)
+    h.eq("/kept", e.cwd)
+  end)
+end)
+
 -- A real index contained a record with timestamps and nothing else. `list` hid it
 -- (no `cwd` to match), so anything reading across directories was the first thing
 -- that would reach it and index a nil id.
