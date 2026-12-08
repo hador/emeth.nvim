@@ -32,6 +32,26 @@ local Session = require("emeth.acp.session")
 ---@field config acp.Config
 local M = {}
 
+---Provider-specific error matching belongs in this core-owned provider section,
+---not in the generic eviction flow (which just consults the predicate below).
+---
+---The openclaw bridge reports a definitively unknown session in exactly two
+---shapes: `Session <id> not found` (the handle path) and `Session key not
+---found: <key>` (the sessions.resolve path). Everything else is uncertain and
+---must keep the entry -- fail-safe, uncertain => keep: gateway-class history
+---failures (`Could not load this session's Gateway history...` -- the session
+---exists but its replay is gone), creation rate limits (`ACP session creation
+---rate limit exceeded ...`), transport errors, and nil/unknown shapes.
+---@param err acp.ACPError|table|string|nil
+---@return boolean
+local function is_definitive_unknown_session(err)
+  local message = type(err) == "table" and err.message or err
+  if type(message) ~= "string" then
+    return false
+  end
+  return message:find("Session .- not found") ~= nil or message:find("Session key not found:") ~= nil
+end
+
 ---@type acp.Config
 local defaults = {
   debug = false,
@@ -68,6 +88,11 @@ local defaults = {
     ["opencode"] = {
       command = "opencode",
       args = { "acp" },
+    },
+    ["openclaw"] = {
+      command = "openclaw",
+      args = { "acp" },
+      unloadable = is_definitive_unknown_session,
     },
   },
 }
