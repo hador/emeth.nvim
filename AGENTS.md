@@ -17,11 +17,12 @@ work identities. Write generic stand-ins instead (`acme`, `/home/me/code/...`,
 `myagent://...`), even when the real case is what prompted the change. Commits are authored
 as `Andrea Fagiani <andfagiani@gmail.com>` (set in this clone's local git config).
 
-Local git hooks enforce it (`core.hooksPath` points at a guard outside the repo, whose
-deny-list stays private so the list itself never leaks): pre-commit checks staged lines and
-identity, commit-msg the message, and pre-push every commit being pushed -- which also covers
-rebases and other rewrites that skip the commit hooks. Never pass `--no-verify`. If the guard
-trips, reword; if the text is already committed, rewrite those commits before pushing.
+No git hooks enforce this: in this working clone `core.hooksPath` is unset and no guard is
+installed, and none is expected to be. Enforcement is **manual** -- before every commit, check
+every staged line, the commit message, the author identity, and (before pushing) the full diff
+against the rule above. If offending text is already committed, rewrite those commits before
+pushing (a rebase covers rewritten history too). The deny-list itself stays private even if a
+guard is ever installed somewhere.
 
 ## Commands
 
