@@ -195,7 +195,7 @@ vim.fn.mkdir(dir_odd, "p")
 ---Minimal acp.Session stand-in: the event API plus the fields the boundary
 ---listener reads.
 local function fake_session()
-  local session = { session_id = nil, cwd = nil }
+  local session = { session_id = nil, cwd = nil, provider_name = "openclaw" }
   local listeners = {}
   session.on = function(_, event, fn)
     listeners[event] = listeners[event] or {}

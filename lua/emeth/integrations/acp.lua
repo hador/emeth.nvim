@@ -1289,6 +1289,11 @@ function M.setup_integration(view, session)
     session_id = function()
       return session.session_id
     end,
+    ---Whether a `session/prompt` is in flight — a turn is running.
+    ---@return boolean
+    is_busy = function()
+      return prompts_in_flight > 0
+    end,
     connect = function(cb)
       lifecycle({}, function(opts, done)
         session:connect(opts, function(err)

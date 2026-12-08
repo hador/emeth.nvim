@@ -4,8 +4,8 @@
 --- while ACP `session/new` hands back an opaque in-memory handle. This module
 --- proposes a deterministic per-project key on `session/new` (via `_meta`'s
 --- `sessionKey`), records the handle→key binding in the session index at the
---- first boundary, and offers `/new-thread` to start a deliberately unique key
---- in the same project.
+--- first boundary, and offers `/new-thread` to start a deliberately unique
+--- key in the same project.
 ---
 --- There are no local artifacts: the Gateway holds the history and `session/load`
 --- decides resumability, so the store is `always_valid` (no `transcript_path`).
