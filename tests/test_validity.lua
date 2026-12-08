@@ -74,6 +74,54 @@ h.describe("validity.check — provider store", function()
   end)
 end)
 
+h.describe("validity.check — always_valid stores", function()
+  -- A store whose provider keeps no local artifacts: the flag alone decides,
+  -- and nothing may touch the filesystem.
+  local function boom(what)
+    return function()
+      error("always_valid must not call " .. what)
+    end
+  end
+
+  local store = {
+    always_valid = true,
+    transcript_path = boom("transcript_path"),
+    is_stale = boom("is_stale"),
+  }
+
+  h.it("valid for an always_valid store, with no filesystem interaction", function()
+    local e = env({
+      store_for = function()
+        return store
+      end,
+      file_mtime = boom("file_mtime"),
+    })
+    h.eq("valid", V.check({ session_id = "av1", provider = "fake", cwd = "/no/such/dir" }, e))
+  end)
+
+  h.it("stores without the flag keep their verdicts exactly as before", function()
+    local plain = { always_valid = false, transcript_path = FAKE.transcript_path }
+    local e = env({
+      file_mtime = mtime_at(0),
+      store_for = function()
+        return plain
+      end,
+    })
+    h.eq("valid", V.check({ session_id = "s1", provider = "fake", cwd = "/tmp/p" }, e))
+    h.eq(
+      "gone",
+      V.check(
+        { session_id = "s1", provider = "fake", cwd = "/tmp/p" },
+        env({
+          store_for = function()
+            return plain
+          end,
+        })
+      )
+    )
+  end)
+end)
+
 h.describe("validity.check — remote providers", function()
   local remote = function(provider)
     return provider == "remote"

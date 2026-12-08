@@ -24,6 +24,7 @@ local M = {}
 ---column. Exported by a provider extension as `M.session_store`.
 ---@class emeth.SessionStore
 ---@field transcript_path fun(entry: table, home: string): string|nil  the session's transcript file; nil when the entry can't have one
+---@field always_valid? boolean  provider has no local artifacts; the agent's `session/load` decides resumability
 ---@field is_stale? fun(entry: table, mtime: integer, env: table): boolean  true when the provider will prune it on its next launch
 
 ---The provider extension's session store, if it exports one.
@@ -107,6 +108,10 @@ function M.check(entry, env)
   if not store then
     -- No known store: the historical directory check.
     return vim.fn.isdirectory(entry.cwd or "") == 1 and "valid" or "gone"
+  end
+  if store.always_valid then
+    -- No local artifacts to judge; the agent's own session/load decides.
+    return "valid"
   end
 
   local path = store.transcript_path(entry, env.home)
