@@ -1221,6 +1221,24 @@ function M.setup_integration(view, session)
     return meta and { meta = meta } or nil
   end
 
+  ---Add the sessions-index entry's cwd to a load's opts when the session is
+  ---indexed: the agent must load the session in the directory its transcript
+  ---lives in, which is not necessarily nvim's current one (sessions are created
+  ---wherever they were first prompted). No entry or no recorded cwd ⇒ opts
+  ---unchanged, and `Session:load` falls back to nvim's cwd as before.
+  ---@param opts table|nil
+  ---@param session_id string
+  ---@return table|nil opts
+  local function with_entry_cwd(opts, session_id)
+    local entry = Sessions.get(session_id)
+    if not entry or not entry.cwd then
+      return opts
+    end
+    opts = opts or {}
+    opts.cwd = entry.cwd
+    return opts
+  end
+
   ---Run a session lifecycle method through with_lifecycle, applying the
   ---shared post-ready fixups (render any reported mode) on success. `run`
   ---receives (opts, done) and calls the session method.
@@ -1286,7 +1304,7 @@ function M.setup_integration(view, session)
         session:close(session.session_id)
       end
       lifecycle({ clear = true, touch = true, kind = "load" }, function(opts, done)
-        session:load(session_id, opts, function(err)
+        session:load(session_id, with_entry_cwd(opts, session_id), function(err)
           if not err then
             announce_session("Session loaded.")
           end
@@ -1300,7 +1318,7 @@ function M.setup_integration(view, session)
       -- tell a failed agent start from an unknown session id.
       local failed_stage
       lifecycle({ touch = true, kind = "load" }, function(opts, done)
-        session:connect_and_load(session_id, opts, function(err, stage)
+        session:connect_and_load(session_id, with_entry_cwd(opts, session_id), function(err, stage)
           failed_stage = stage
           if not err then
             announce_session("Connected to " .. session.provider_name .. ".")

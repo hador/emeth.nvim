@@ -514,13 +514,20 @@ function Session:set_config_option(config_id, value, cb)
 end
 
 ---Load a previous session by ID.
+---
+---`opts.cwd` names the directory the agent must load the session in — the one
+---the session index recorded for it, which is not necessarily nvim's current
+---one (sessions are created wherever they were first prompted, and remote
+---providers keep their sessions outside any local directory at all). Nil ⇒
+---nvim's current cwd, as before; on success `session.cwd` binds to the cwd
+---the load actually used.
 ---@param session_id string
----@param opts? { meta?: table }|fun(err: acp.ACPError|nil)
+---@param opts? { meta?: table, cwd?: string }|fun(err: acp.ACPError|nil)
 ---@param cb? fun(err: acp.ACPError|nil)
 function Session:load(session_id, opts, cb)
   opts, cb = norm_args(opts, cb)
   self._state = "connecting"
-  local cwd = vim.fn.getcwd()
+  local cwd = opts and opts.cwd or vim.fn.getcwd()
   self.client:load_session(session_id, cwd, {}, req_opts(opts), function(result, err)
     self:_finish(session_id, result, err, cb, cwd)
   end)
@@ -529,8 +536,9 @@ end
 ---Connect and immediately load a session, skipping session/new. The callback's
 ---second argument names the step that failed, so a caller can tell "the agent
 ---did not start" (`"connect"`) from "the agent does not know this id" (`"load"`).
+---`opts` (including `cwd`) forwards to `Session:load`.
 ---@param session_id string
----@param opts? { meta?: table }|fun(err: acp.ACPError|nil, stage?: "connect"|"load")
+---@param opts? { meta?: table, cwd?: string }|fun(err: acp.ACPError|nil, stage?: "connect"|"load")
 ---@param cb? fun(err: acp.ACPError|nil, stage?: "connect"|"load")
 function Session:connect_and_load(session_id, opts, cb)
   opts, cb = norm_args(opts, cb)

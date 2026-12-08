@@ -405,6 +405,31 @@ h.describe("Session cwd binding", function()
     h.eq("/orig/project", captured, "fork is sent with the session's cwd")
     h.eq("/orig/project", s.cwd, "the fork stays bound to that cwd")
   end)
+
+  h.it("load sends opts.cwd to the agent and binds the session to it", function()
+    local s = Session:new("test")
+    local captured_cwd, captured_opts
+    s.client.load_session = function(_, _id, cwd, _mcp, opts, cb)
+      captured_cwd, captured_opts = cwd, opts
+      cb({}, nil)
+    end
+    s:load("old-1", { cwd = "/indexed/project", meta = { probe = "load" } }, function() end)
+    h.eq("/indexed/project", captured_cwd, "the caller's cwd goes to the agent, not nvim's")
+    h.eq("/indexed/project", s.cwd, "the loaded session binds to that cwd")
+    h.eq({ probe = "load" }, captured_opts and captured_opts.meta, "meta still rides along")
+  end)
+
+  h.it("load without opts.cwd uses nvim's current directory", function()
+    local s = Session:new("test")
+    local captured_cwd
+    s.client.load_session = function(_, _id, cwd, _mcp, _opts, cb)
+      captured_cwd = cwd
+      cb({}, nil)
+    end
+    s:load("old-1", function() end)
+    h.eq(vim.fn.getcwd(), captured_cwd, "no cwd given means unchanged fallback behavior")
+    h.eq(vim.fn.getcwd(), s.cwd)
+  end)
 end)
 
 h.describe("Session connect_and_load failure stage", function()

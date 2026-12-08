@@ -1291,6 +1291,100 @@ h.describe("acp integration: lifecycle options reach every load path", function(
   end)
 end)
 
+-- Loading used nvim's cwd unconditionally: resuming a session whose real home is
+-- elsewhere asked the agent to look in the wrong directory (and for remote-keyed
+-- sessions there is no local directory to be right about). The index knows the
+-- entry's cwd; both load paths must hand it over.
+h.describe("acp integration: load happens in the indexed entry cwd", function()
+  local Sessions = require("emeth.sessions")
+
+  ---Point the index at a temp dir and hand back a cleanup (same pattern as the
+  ---first-prompt recording block).
+  local function with_index(fn)
+    local dir = vim.fn.tempname()
+    vim.fn.mkdir(dir, "p")
+    local orig = vim.fn.stdpath
+    ---@diagnostic disable-next-line: duplicate-set-field
+    vim.fn.stdpath = function(what)
+      return what == "state" and dir or orig(what)
+    end
+    local ok, err = pcall(fn)
+    vim.fn.stdpath = orig
+    vim.fn.delete(dir, "rf")
+    if not ok then
+      error(err)
+    end
+  end
+
+  ---A ready session whose load/connect_and_load only record the opts they got.
+  ---@return table integration, fun(): table|nil opts
+  local function capture_setup()
+    local session, _, integration = make_setup()
+    local seen
+    session.load = function(_, _id, opts, cb)
+      seen = opts
+      if cb then
+        cb(nil)
+      end
+    end
+    session.connect_and_load = session.load
+    return integration, function()
+      return seen
+    end
+  end
+
+  h.it("resumes an indexed session in its recorded directory", function()
+    with_index(function()
+      Sessions.save({ session_id = "sess-remote", provider = "test", cwd = "/indexed/project" })
+      local integration, seen = capture_setup()
+      integration.load_session("sess-remote")
+      flush()
+      h.is_true(seen() ~= nil, "session:load was never reached")
+      h.eq("/indexed/project", seen().cwd, "the load must carry the entry's cwd")
+    end)
+  end)
+
+  h.it("connect-and-load uses the recorded directory too", function()
+    with_index(function()
+      Sessions.save({ session_id = "sess-remote", provider = "test", cwd = "/indexed/project" })
+      local integration, seen = capture_setup()
+      integration.connect_and_load("sess-remote")
+      flush()
+      h.is_true(seen() ~= nil, "connect_and_load was never reached")
+      h.eq("/indexed/project", seen().cwd)
+    end)
+  end)
+
+  h.it("keeps meta alongside the indexed cwd", function()
+    with_index(function()
+      Sessions.save({ session_id = "sess-remote", provider = "test", cwd = "/indexed/project" })
+      -- The extension module is required at setup_integration time, so the stub
+      -- has to be in place before make_setup runs (same shape as capture_load).
+      local mod = "emeth.integrations.test"
+      local prev = package.loaded[mod]
+      package.loaded[mod] = {
+        build_session_meta = function(_, kind)
+          return { probe = kind }
+        end,
+      }
+      local integration, seen = capture_setup()
+      package.loaded[mod] = prev
+      integration.load_session("sess-remote")
+      flush()
+      h.eq({ meta = { probe = "load" }, cwd = "/indexed/project" }, seen(), "the cwd must not displace the meta")
+    end)
+  end)
+
+  h.it("leaves opts untouched for an unindexed session (nvim's cwd applies)", function()
+    with_index(function()
+      local integration, seen = capture_setup()
+      integration.load_session("sess-unknown")
+      flush()
+      h.is_nil(seen(), "no entry means no cwd override — Session:load falls back")
+    end)
+  end)
+end)
+
 -- Connecting is what `:Emeth` does on open, so recording a session there entered
 -- one for every sidebar opened and closed in silence -- 45 of 352 entries in a
 -- real index, with no conversation to resume into. A session earns its entry by
