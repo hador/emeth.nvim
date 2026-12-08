@@ -18,8 +18,9 @@ CONTENTS                                                      *emeth-contents*
   9. Mentions ............................................. |emeth-mentions|
   10. Provider Switching ......................... |emeth-provider-switching|
   11. Adding a Provider ................................ |emeth-new-provider|
-  12. Statusline ......................................... |emeth-statusline|
-  13. Health ............................................... |emeth-health|
+  12. Openclaw ........................................... |emeth-openclaw|
+  13. Statusline ......................................... |emeth-statusline|
+  14. Health ............................................... |emeth-health|
 
 ==============================================================================
 1. INTRODUCTION                                                  *emeth-intro*
@@ -100,6 +101,7 @@ Call `require("emeth").setup(opts)` with any of the following: >lua
     thinking_collapse_lines = 16, -- longer thoughts start folded behind K
     claude_code = { extra_args = nil },        -- CLI flags for claude
     kiro_cli = { mode = nil, rewind_key = "R" },
+    openclaw = { agent = "main" },  -- session-key agent (|emeth-openclaw|)
     experimental = { strip_conceal_lines = false }, -- see |emeth-experimental|
     acp = {
       debug = false,  -- per-session logs in stdpath("state")/emeth/logs/
@@ -109,8 +111,8 @@ Call `require("emeth").setup(opts)` with any of the following: >lua
           command = "kiro-cli",
           args = { "acp", "--agent-engine=v3", "--auth-method=cli" },
         },
-        -- also claude-code, gemini-cli, goose, codex, opencode; each takes
-        -- command, args, env, pass_env, auth_method
+        -- also claude-code, gemini-cli, goose, codex, opencode, openclaw;
+        -- each takes command, args, env, pass_env, auth_method
       },
     },
   }
@@ -209,6 +211,8 @@ Type `/` in the input buffer to pick one:
 
   `/new`             Start a new session
   `/fork`            Fork the current session (needs agent support)
+  `/new-thread`      openclaw: fresh parallel thread in this project
+                   (|emeth-openclaw|)
   `/prompts`         Insert a prompt from |emeth-prompt_dirs|
   `/model`, `/mode`, ...  One per config option the agent exposes; opens a
                    picker (or flips a boolean option)
@@ -280,7 +284,8 @@ Result buffer. These act on the message under the cursor:
   `C`          Cancel the subagent whose card is under the cursor, leaving
              the main turn running (only while it runs)
   `R`          kiro-cli: rewind, forking the session at the user message
-             under the cursor (`kiro_cli.rewind_key`)
+             under the cursor (`kiro_cli.rewind_key`); no rewind for
+             openclaw (|emeth-openclaw|)
   `gf` / `gd`    Open the file path under the cursor in the code window
 
 ==============================================================================
@@ -351,7 +356,9 @@ Switch providers on the fly: >vim
 
 When switching, the chat clears and a fresh session starts. If
 `resume_last_session` is set, the last session for the new provider in the
-current directory is resumed automatically.
+current directory is resumed automatically. For openclaw, that fresh session
+reattaches to the project's durable Gateway session instead of forking the
+conversation (|emeth-openclaw|).
 
 ==============================================================================
 11. ADDING A PROVIDER                                     *emeth-new-provider*
@@ -374,12 +381,121 @@ Everything driven by the ACP protocol works automatically: streaming, tool
 calls, slash commands, config options, plans, session info, usage, permission
 requests and elicitations, file writes, and winbar states.
 
+Two optional generic fields go beyond plain ACP:
+
+- `unloadable = function(err) return boolean end` -- a provider config field:
+  a failed `session/load` evicts the index entry only when the predicate calls
+  the error definitive (connect-stage failures never evict). Without one, any
+  failed load evicts.
+- `agent_session_id` -- a session-index field: an extension may record the
+  agent's durable session id on the entry (write-once, at the session's
+  `boundary` event); session sync then merges the agent's own list rows into
+  that entry instead of duplicating it.
+
+The bundled `openclaw` provider uses both (|emeth-openclaw|): its provider
+entry carries an `unloadable` predicate, and its extension records the
+Gateway session key as `agent_session_id`.
+
 For custom notifications beyond the ACP spec, create a module at
 `lua/emeth/integrations/<provider-name>.lua`. It will be loaded automatically.
 See the README for the full extension API.
 
 ==============================================================================
-12. STATUSLINE                                              *emeth-statusline*
+12. OPENCLAW                                                *emeth-openclaw*
+
+emeth talks to an OpenClaw Gateway through its bundled ACP bridge; the default
+providers include `openclaw` (`openclaw acp`). The Gateway holds every
+conversation -- emeth is just another client of it.
+
+SESSIONS REATTACH PER PROJECT
+
+Each project maps to a durable Gateway session key, `agent:<agent>:<slug>`
+(e.g. `agent:main:myapp-a1b2c3` -- the slug is the directory basename plus a
+short hash, so same-named checkouts stay distinct). Starting a "new session"
+in a project -- |:EmethNew|, `/new`, or a provider switch -- proposes that
+key, so the conversation continues on the project's existing Gateway session
+instead of forking history: the same thread is visible and continuable from
+any other Gateway client (webchat, Control UI), with a fresh view in emeth.
+
+`openclaw.agent` names the Gateway agent baked into the key (default "main"):
+>lua
+
+  require("emeth").setup({
+    openclaw = { agent = "my-agent" },
+  })
+<
+
+Changing the agent later orphans existing per-project keys: old entries stay
+under the old agent's key and reattach does not follow them; new sessions get
+keys under the new agent. Pick the agent before you rely on reattach.
+
+`/new-thread` starts a deliberately fresh thread in the same project -- a
+unique key (`agent:<agent>:<slug>-<suffix>`) running alongside the durable
+one. Each thread is an independent Gateway session: resumable from emeth,
+visible from webchat, no interleaving with the project's main conversation.
+
+NO REWIND, NO FORK
+
+The bridge implements session list, resume and close only. There is no rewind
+for openclaw (the result-buffer `R` is kiro-cli's, |emeth-mappings|) and
+`/fork` needs agent support the bridge doesn't have. History lives on the
+Gateway; emeth keeps no local transcripts, so entries never go stale locally
+and the Gateway decides at load time whether a session still exists.
+
+RATE LIMITS
+
+The bridge rate-limits session creation (a fixed window -- 120 requests / 10 s
+by default); exceeding it answers `ACP session creation rate limit exceeded
+...`. Durable keys keep creation churn low (reattach instead of create), and a
+rate-limited attempt keeps the entry, so retrying after the window suffices.
+
+CONCURRENT CLIENTS
+
+The same Gateway session can be open in emeth and webchat at once. Transcripts
+interleave -- messages from either client show in both -- and emeth never
+cancels or hijacks another client's run: closing or switching away in emeth
+stops only what emeth itself started. Two emeth instances on one project
+reattach to the same session.
+
+REMOTE GATEWAYS
+
+When the Gateway runs on another host, mark the provider `remote` so emeth
+treats its paths as remote; optionally map them to something openable: >lua
+
+  acp = {
+    providers = {
+      ["openclaw"] = {
+        command = "openclaw",
+        args = { "acp" },
+        remote = true,
+        map_path = function(path)
+          return "scp://gateway-host/" .. path -- or false if unopenable
+        end,
+      },
+    },
+  }
+<
+
+A path that can't be mapped simply does not open (emeth posts a notice);
+nothing is mutated, and no session entry is ever dropped because of it.
+
+MODEL AND THINKING OPTIONS
+
+The bridge advertises its knobs as ACP config options -- Thought level, tool
+verbosity, and the like -- not as modes, and there is no model selection.
+emeth registers a slash command per advertised option (the `/model`-style
+picker); switch models on the Gateway side. No openclaw-specific mode
+formatting is shipped, so the winbar shows no mode badge.
+
+SESSION SYNC
+
+`session/list` sync (|emeth-sync_remote_sessions|) is unfiltered: every
+Gateway session -- including ones started in webchat -- lands in the
+|:EmethHistory| index, and rows keyed by a session's durable key merge into
+emeth's matching entry instead of duplicating it.
+
+==============================================================================
+13. STATUSLINE                                              *emeth-statusline*
 
 The result buffer uses `filetype=emeth`. Add this to your statusline plugin's
 disabled filetypes to keep the sidebar clean. Example for lualine: >lua
@@ -392,7 +508,7 @@ disabled filetypes to keep the sidebar clean. Example for lualine: >lua
 <
 
 ==============================================================================
-13. HEALTH                                                      *emeth-health*
+14. HEALTH                                                      *emeth-health*
 
 Run `:checkhealth emeth` to verify the plugin loaded and ACP providers are
 available on PATH.
