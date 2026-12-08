@@ -404,8 +404,10 @@ See the README for the full extension API.
 12. OPENCLAW                                                *emeth-openclaw*
 
 emeth talks to an OpenClaw Gateway through its bundled ACP bridge; the default
-providers include `openclaw` (`openclaw acp`). The Gateway holds every
-conversation -- emeth is just another client of it.
+providers include `openclaw` (`openclaw acp --no-prefix-cwd` -- the bridge's
+working-directory prompt prefix is off, because the Gateway session already
+carries the project's cwd). The Gateway holds every conversation -- emeth is
+just another client of it.
 
 SESSIONS REATTACH PER PROJECT
 
@@ -466,7 +468,7 @@ treats its paths as remote; optionally map them to something openable: >lua
     providers = {
       ["openclaw"] = {
         command = "openclaw",
-        args = { "acp" },
+        args = { "acp", "--no-prefix-cwd" },
         remote = true,
         map_path = function(path)
           return "scp://gateway-host/" .. path -- or false if unopenable

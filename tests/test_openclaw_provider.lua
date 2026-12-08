@@ -31,11 +31,13 @@ h.describe("openclaw provider registration", function()
     h.is_true(vim.tbl_contains(expected, "openclaw"), "openclaw must be among them")
   end)
 
-  h.it("spawns `openclaw acp`", function()
+  h.it("spawns `openclaw acp` without the bridge's cwd prefix", function()
     local cfg = Acp.config.providers.openclaw
     h.is_true(cfg ~= nil, "the openclaw provider is registered")
     h.eq("openclaw", cfg.command)
-    h.eq({ "acp" }, cfg.args)
+    -- The Gateway session carries the cwd itself; the bridge's
+    -- `[Working directory: ...]` prompt prefix would be redundant noise.
+    h.eq({ "acp", "--no-prefix-cwd" }, cfg.args)
   end)
 end)
 

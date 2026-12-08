@@ -172,7 +172,7 @@ require("emeth").setup({
       ["codex"]       = { command = "npx", args = { "-y", "@zed-industries/codex-acp" } },
       ["kiro-cli"]    = { command = "kiro-cli", args = { "acp", "--agent-engine=v3", "--auth-method=cli" } },
       ["opencode"]    = { command = "opencode", args = { "acp" } },
-      ["openclaw"]    = { command = "openclaw", args = { "acp" } },
+      ["openclaw"]    = { command = "openclaw", args = { "acp", "--no-prefix-cwd" } },
     },
   },
 })
@@ -618,8 +618,10 @@ authorization URL.
 ### openclaw
 
 emeth talks to an OpenClaw Gateway through its bundled ACP bridge: the default
-provider entry is `openclaw`, running `openclaw acp`. The Gateway holds every
-conversation — emeth is just another client of it.
+provider entry is `openclaw`, running `openclaw acp --no-prefix-cwd` — the
+bridge's `[Working directory: …]` prompt prefix is off because the Gateway
+session it materializes already carries the project's cwd. The Gateway holds
+every conversation — emeth is just another client of it.
 
 **Sessions reattach per project.** Each project maps to a durable Gateway
 session key, `agent:<agent>:<slug>` (e.g. `agent:main:myapp-a1b2c3`, where the
@@ -677,7 +679,7 @@ acp = {
   providers = {
     ["openclaw"] = {
       command = "openclaw",
-      args = { "acp" },
+      args = { "acp", "--no-prefix-cwd" },
       remote = true,
       map_path = function(path)
         return "scp://gateway-host/" .. path -- or `false` when it can't be opened

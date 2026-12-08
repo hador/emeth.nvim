@@ -91,7 +91,11 @@ local defaults = {
     },
     ["openclaw"] = {
       command = "openclaw",
-      args = { "acp" },
+      -- `--no-prefix-cwd`: the bridge would prefix every prompt with
+      -- `[Working directory: <cwd>]`, but the Gateway session it materializes
+      -- already carries that cwd (the bridge passes it to `sessions.create`),
+      -- so the prefix is redundant transcript noise on every prompt.
+      args = { "acp", "--no-prefix-cwd" },
       unloadable = is_definitive_unknown_session,
     },
   },
