@@ -667,10 +667,12 @@ instead of create — and a rate-limited attempt keeps the entry, so retrying
 after the window is all it takes.
 
 **Concurrent clients.** The same Gateway session can be open in emeth and
-webchat at once. Transcripts interleave — messages from either client show in
-both — and emeth never cancels or hijacks another client's run: closing or
-switching away in emeth stops only what emeth itself started. Two emeth
-instances on one project simply reattach to the same session.
+webchat at once. Streaming is bridge-driven: only the turns emeth sends stream
+into emeth live, so a run you start in webchat or the Control UI doesn't appear
+here in real time — it surfaces when you resume the session. emeth
+never cancels or hijacks another client's run: closing or switching away in
+emeth stops only what emeth itself started. Two emeth instances on one project
+simply reattach to the same session.
 
 **Remote Gateways.** When the Gateway runs on another host, mark the provider
 `remote` so emeth treats its paths as remote, and optionally map them to
@@ -697,8 +699,17 @@ nothing is mutated, and the session entry is never evicted because of it.
 **Model and thinking options.** The bridge advertises its knobs as ACP config
 options — Thought level, tool verbosity, and the like — not as modes, and there
 is no model selection. emeth registers a slash command per advertised option
-(the `/model`-style picker); switch models on the Gateway side. No
-openclaw-specific mode formatting is shipped, so the winbar shows no mode badge.
+(the `/model`-style picker); switch models on the Gateway side.
+
+**Winbar.** The left segment shows the provider, the agent name, and the
+thinking level — `openclaw · main · high` — plus the session title when there
+is one; each part is shown bare and omitted when it isn't known. The right
+segment shows the context percentage best-effort: it's an approximation from
+the Gateway's session snapshot, appears only while the Gateway's token totals
+are fresh (it may show nothing after idle or a Gateway restart), updates at
+snapshot moments rather than continuously, and carries no cost data — the
+bridge reports none, so there's no cost badge. The thinking level is the one
+emeth last observed; change it in webchat and resume the session to refresh it.
 
 **Session sync.** `session/list` sync is unfiltered: every Gateway session —
 including ones you started in webchat — lands in the `:EmethHistory` index, and
