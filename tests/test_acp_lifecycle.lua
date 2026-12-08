@@ -1636,6 +1636,21 @@ h.describe("acp integration: remote session list sync", function()
     h.is_true(Sessions.get("syn-3") ~= nil, "the second page must be imported too")
   end)
 
+  h.it("treats a JSON-null nextCursor (vim.NIL) as the end of the listing", function()
+    local session, _, integration = make_setup()
+    local calls = 0
+    session.client.agent_capabilities = { sessionCapabilities = { list = {} } }
+    session.client.list_sessions = function(_, _, cb)
+      calls = calls + 1
+      -- The wire shape after vim.json.decode of `{ sessions: [...], nextCursor: null }`
+      -- (what the openclaw bridge emits on its last page): a truthy vim.NIL sentinel.
+      cb({ sessions = { { sessionId = "nullc-1", cwd = "/proj", title = "Null cursor" } }, nextCursor = vim.NIL }, nil)
+    end
+    connect_ok(session, integration)
+    h.eq(1, calls, "a vim.NIL nextCursor must stop after one page, not loop to the cap")
+    h.is_true(Sessions.get("nullc-1") ~= nil, "the single page must still be imported")
+  end)
+
   h.it("never calls list_sessions without the advertised capability", function()
     local session, _, integration = make_setup()
     local called = false

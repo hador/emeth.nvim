@@ -310,7 +310,11 @@ function M.setup_integration(view, session)
         local r = Sessions.import(rows, session.provider_name)
         imported = imported + r.imported
         updated = updated + r.updated
-        if result.nextCursor then
+        -- JSON `null` decodes to `vim.NIL`, a truthy userdata — and some
+        -- agents (the openclaw bridge) always emit `nextCursor`, serializing
+        -- "no more pages" as null. Treat the sentinel as absent or the loop
+        -- re-requests the same page until the cap on every sync.
+        if result.nextCursor and result.nextCursor ~= vim.NIL then
           next_page(result.nextCursor)
         else
           finish(nil, { imported = imported, updated = updated })
