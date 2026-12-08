@@ -422,6 +422,16 @@ function M.set_context(pct)
   M.set_badge("ctx", string.format("ctx %.0f%%", pct))
 end
 
+--- Convenience: clear the right segment and the `ctx` badge (mirror of
+--- set_context's write side). Call at session boundaries so a stale context %
+--- doesn't survive a /new, a session switch, or a provider-less reload when
+--- the next usage snapshot isn't fresh; providers re-fill on their next usage
+--- update, and one that never emits usage simply stays empty.
+function M.clear_context()
+  M.set_right("", "")
+  M.clear_badge("ctx")
+end
+
 ---@return EmethWinbarState
 function M.get_state()
   return state

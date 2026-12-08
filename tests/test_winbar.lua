@@ -172,6 +172,71 @@ h.describe("Winbar badges", function()
   end)
 end)
 
+-- The staleness fix at the session boundaries (design D5.3): a context % from
+-- the outgoing session must not survive /new or a session switch when the next
+-- usage snapshot isn't fresh. `clear_context` is the integration's call at
+-- those boundaries; here the write side itself.
+h.describe("Winbar.clear_context", function()
+  ---Open a scratch float of an exact width and attach the winbar to it.
+  ---@param width integer
+  ---@return integer win
+  local function attach_float(width)
+    local buf = vim.api.nvim_create_buf(false, true)
+    local win = vim.api.nvim_open_win(buf, false, {
+      relative = "editor",
+      row = 0,
+      col = 0,
+      width = width,
+      height = 3,
+      style = "minimal",
+    })
+    Winbar.attach(win)
+    return win
+  end
+
+  ---Rendered display text of a window's winbar, with %#Hl# escapes and the
+  ---%= justification markers stripped (they occupy no columns).
+  ---@param win integer
+  ---@return string
+  local function rendered(win)
+    local s = vim.api.nvim_get_option_value("winbar", { win = win })
+    return s:gsub("%%#[^#]*#", ""):gsub("%%=", ""):gsub("%%%%", "%%")
+  end
+
+  h.it("empties the right segment and drops the ctx badge", function()
+    Winbar.detach()
+    local win = attach_float(60)
+    Winbar.set_left(Winbar.fmt.plain("openclaw · main · high"))
+    Winbar.set_context(42)
+    local plain = rendered(win)
+    h.is_true(plain:find("42%", 1, true) ~= nil, "precondition: ctx % on the right, got: " .. plain)
+    Winbar.clear_context()
+    plain = rendered(win)
+    h.is_nil(plain:find("42", 1, true), "right segment emptied, got: " .. plain)
+    local found = false
+    for _, b in ipairs(Winbar.get_badges()) do
+      if b == "ctx 42%" then
+        found = true
+      end
+    end
+    h.is_true(not found, "the ctx badge is dropped, got: " .. vim.inspect(Winbar.get_badges()))
+    vim.api.nvim_win_close(win, true)
+    Winbar.detach()
+  end)
+
+  h.it("is safe when no context was ever set", function()
+    Winbar.detach()
+    local win = attach_float(60)
+    Winbar.set_left(Winbar.fmt.plain("openclaw"))
+    Winbar.clear_context() -- nothing to clear: no error, left segment intact
+    local plain = rendered(win)
+    h.is_true(plain:find("openclaw", 1, true) ~= nil, "left segment untouched, got: " .. plain)
+    h.eq({}, Winbar.get_badges())
+    vim.api.nvim_win_close(win, true)
+    Winbar.detach()
+  end)
+end)
+
 -- Toggling the sidebar shut mid-turn used to call Winbar.detach(), which resets
 -- module-level lifecycle state. The session kept running, but the winbar was left
 -- reading "ready" for the rest of it: it is only written on transitions, and the

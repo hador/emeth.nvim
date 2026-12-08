@@ -1732,4 +1732,163 @@ h.describe("acp integration: remote session list sync", function()
   end)
 end)
 
+-- ── T12: winbar context boundary clear + ext.winbar_parts composition ──
+
+h.describe("acp integration: winbar context clear at session boundaries", function()
+  -- `clear_context` is not among the harness stubs (it is the integration's
+  -- own boundary call, not a bar write), so each test spies on it directly
+  -- and restores the previous value itself.
+  local function spy_clear_context()
+    local spy = { calls = 0 }
+    local prev = Winbar.clear_context
+    Winbar.clear_context = function()
+      spy.calls = spy.calls + 1
+    end
+    spy.undo = function()
+      Winbar.clear_context = prev
+    end
+    return spy
+  end
+
+  h.it("load_session clears the context the outgoing session set", function()
+    local session, _, integration = make_setup()
+    local spy = spy_clear_context()
+    session.close = function() end
+    session.load = function(_, sid, _opts, cb)
+      session.session_id, session._state = sid, "ready"
+      cb(nil)
+    end
+    integration.load_session("other-sess")
+    flush()
+    spy.undo()
+    h.eq(1, spy.calls, "the clear block runs exactly once per clearing lifecycle")
+  end)
+
+  h.it("new_session clears the context the outgoing session set", function()
+    local session, _, integration = make_setup()
+    local spy = spy_clear_context()
+    session.close = function() end
+    session.new_session = function(_, _opts, cb)
+      session.session_id, session._state = "new-sess", "ready"
+      cb(nil)
+    end
+    integration.new_session()
+    flush()
+    spy.undo()
+    h.eq(1, spy.calls)
+  end)
+
+  h.it("connect is not a boundary: it leaves the context alone", function()
+    local session, _, integration = make_setup()
+    local spy = spy_clear_context()
+    session.connect = function(_, _opts, cb)
+      session._state = "ready"
+      cb(nil)
+    end
+    integration.connect()
+    flush()
+    spy.undo()
+    h.eq(0, spy.calls, "a plain connect reuses the session; nothing to clear")
+  end)
+end)
+
+h.describe("acp integration: winbar left composition with ext.winbar_parts", function()
+  -- compose_left is file-local; the observable is what it hands Winbar.set_left.
+  local EXT_NAME = "emeth.integrations.test"
+
+  ---Record every set_left plain argument; returns the list and an undo.
+  local function spy_set_left()
+    local plains = {}
+    local prev = Winbar.set_left
+    Winbar.set_left = function(_raw, plain)
+      plains[#plains + 1] = plain
+    end
+    return plains, function()
+      Winbar.set_left = prev
+    end
+  end
+
+  ---Run one successful new_session lifecycle and hand back the composed
+  ---left-segment plain strings. The harness's provider is "test", which has
+  ---no extension module of its own; `ext_module` is injected for the duration
+  ---of setup only (compose_left captures the hook there), and package.loaded
+  ---is restored right after, so no later test file sees it.
+  ---@param ext_module table|nil  nil ⇒ no extension module at all
+  ---@param model string|nil
+  ---@param title string|nil
+  local function compose_via(ext_module, model, title)
+    local saved_ext = package.loaded[EXT_NAME]
+    if ext_module then
+      package.loaded[EXT_NAME] = ext_module
+    end
+    local session = Session:new("test")
+    session._state = "ready"
+    session.session_id = "sess-1"
+    local view = make_view()
+    local integration = Acp.setup_integration(view, session)
+    package.loaded[EXT_NAME] = saved_ext
+
+    session.extensions = { model_id = model }
+    Winbar.set_session_title(title or "")
+    local plains, undo_left = spy_set_left()
+    session.close = function() end
+    session.new_session = function(_, _opts, cb)
+      session.session_id, session._state = "new-sess", "ready"
+      cb(nil)
+    end
+    integration.new_session()
+    flush()
+    undo_left()
+    Winbar.set_session_title("")
+    return plains
+  end
+
+  h.it("composes provider · parts · title · model when the hook exists", function()
+    local plains = compose_via({
+      winbar_parts = function(_)
+        return { "main", "high" }
+      end,
+    }, "opus-4-6", "My Session")
+    h.eq(1, #plains, "exactly one left-segment composition")
+    h.eq("test · main · high · My Session · opus-4-6", plains[1])
+  end)
+
+  h.it("skips non-string and empty entries", function()
+    local plains = compose_via({
+      winbar_parts = function(_)
+        return { "main", "", 42 }
+      end,
+    }, "opus-4-6", nil)
+    h.eq("test · main · opus-4-6", plains[1], "empty and non-string entries are skipped")
+  end)
+
+  h.it("leaves the composition unchanged when the hook returns nil or errors", function()
+    local nil_parts = compose_via({
+      winbar_parts = function(_)
+        return nil
+      end,
+    }, "opus-4-6", "My Session")
+    h.eq("test · My Session · opus-4-6", nil_parts[1])
+
+    local ok = pcall(compose_via, {
+      winbar_parts = function(_)
+        error("hook blew up")
+      end,
+    }, "opus-4-6", "My Session")
+    h.is_true(ok, "a failing hook must not break the lifecycle")
+  end)
+
+  h.it("composition is byte-identical when no hook exists", function()
+    -- Provider "test" has no extension module (require fails), and neither
+    -- claude-code nor kiro-cli ships the hook: their compositions are
+    -- untouched by design.
+    h.is_nil(package.loaded[EXT_NAME], "no stray extension module from earlier tests")
+    local plains = compose_via(nil, "opus-4-6", "My Session")
+    h.eq(1, #plains)
+    h.eq("test · My Session · opus-4-6", plains[1])
+    h.is_nil(require("emeth.integrations.claude-code").winbar_parts)
+    h.is_nil(require("emeth.integrations.kiro-cli").winbar_parts)
+  end)
+end)
+
 restore()

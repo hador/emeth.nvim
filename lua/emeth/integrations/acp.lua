@@ -198,12 +198,30 @@ function M.setup_integration(view, session)
   -- atomically invalidating everything previously in flight.
   ---@type "idle"|"connecting"|"thinking"|"generating"|"cancelled"
   local activity = "idle"
-  -- Build the winbar left segment: provider · session · model. Extensions set the session identifier via
-  -- Winbar.set_session_title(text), so the composed value survives model-update rewrites.
+  -- The extension's optional `winbar_parts(session)` hook, captured once the
+  -- extension module loads below (compose_left runs on every left-segment
+  -- refresh, so the hook is consulted through this upvalue, pcall-guarded).
+  -- nil ⇒ composition unchanged.
+  local ext_winbar_parts ---@type fun(session: acp.Session): string[]|nil
+
+  -- Build the winbar left segment: provider · [ext parts ·] session · model. Extensions set the session identifier via
+  -- Winbar.set_session_title(text), so the composed value survives model-update rewrites. The optional
+  -- `ext.winbar_parts(session)` hook contributes bare strings between the provider name and the title;
+  -- non-string/empty entries are skipped, and no hook leaves the composition byte-identical.
   ---@param model? string
   ---@return string raw, string plain
   local function compose_left(model)
     local parts = { session.provider_name }
+    if ext_winbar_parts then
+      local ok, extra = pcall(ext_winbar_parts, session)
+      if ok and type(extra) == "table" then
+        for _, part in ipairs(extra) do
+          if type(part) == "string" and part ~= "" then
+            parts[#parts + 1] = part
+          end
+        end
+      end
+    end
     local title = Winbar.get_session_title()
     if title ~= "" then
       parts[#parts + 1] = title
@@ -379,6 +397,9 @@ function M.setup_integration(view, session)
     if opts.clear then
       view:clear()
       reset_state()
+      -- Session boundary: a context % from the session being left must not
+      -- survive into the new one when the next usage snapshot isn't fresh.
+      Winbar.clear_context()
     end
     -- A load's replay is the whole history in one burst of updates: paint it on an interval, not
     -- per update (see ChatView:hold_render). Released when the lifecycle settles, superseded or
@@ -980,6 +1001,10 @@ function M.setup_integration(view, session)
   local provider_mod = "emeth.integrations." .. session.provider_name
   local has_ext, ext = pcall(require, provider_mod)
 
+  if has_ext and type(ext.winbar_parts) == "function" then
+    ext_winbar_parts = ext.winbar_parts
+  end
+
   ---Advertise the extension's client capabilities before `initialize` is sent.
   -- The extension's `client_capabilities()` hook returns `{ capabilities?,
   -- capabilities_meta? }`; merged into the client's `clientCapabilities` (top-
@@ -1346,6 +1371,9 @@ function M.setup_integration(view, session)
       end
       view:clear()
       reset_state()
+      -- Session boundary: same staleness fix as with_lifecycle's clear block
+      -- (new_session doesn't ride that path, so it clears here).
+      Winbar.clear_context()
       lifecycle({}, function(opts, done)
         session:new_session(opts, function(err)
           if not err then
