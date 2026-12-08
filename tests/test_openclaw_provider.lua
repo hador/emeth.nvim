@@ -380,3 +380,114 @@ h.describe("openclaw extension module", function()
 
   vim.fn.delete(sandbox, "rf")
 end)
+-- ── The winbar_parts hook ──────────────────────────────────────
+-- Left-segment part derivation (design D4): the agent from four sources in a
+-- fixed order, the thinking level from mode_id with a thought_level fallback,
+-- bare display, omit-when-missing, side-effect-free.
+
+h.describe("openclaw winbar_parts", function()
+  -- The t8 sandbox is gone by the time this block runs; build_session_meta
+  -- needs a cwd to propose a key from, so this block owns a small one.
+  local sandbox_t12 = vim.fn.stdpath("state") .. "/emeth-t12"
+  local dir_t12 = sandbox_t12 .. "/proj"
+  vim.fn.mkdir(dir_t12, "p")
+
+  ---Clear any stale proposed key so a test starts from a known seam state.
+  ---`build_session_meta` with kind = "load" clears `pending_key`.
+  local function reset_pending()
+    OC.build_session_meta({}, "load")
+  end
+
+  h.it("is exported as a function", function()
+    h.eq("function", type(OC.winbar_parts))
+  end)
+
+  h.it("agent: the proposed key wins over every other source, and is not consumed", function()
+    reset_pending()
+    -- Propose a key for a non-default agent; winbar_parts must read it without
+    -- consuming it (the boundary listener owns pending_key).
+    with_cwd(dir_t12, function()
+      OC.build_session_meta({ openclaw = { agent = "pending-agent" } }, "new")
+    end)
+    local session = fake_session()
+    session.session_id = "agent:other:sess-x" -- key-shaped, but older than the proposal
+    h.eq("pending-agent", OC.winbar_parts(session)[1], "the freshest proposal is the first source")
+    h.eq("pending-agent", OC.winbar_parts(session)[1], "side-effect-free: the proposal survives the call")
+    reset_pending()
+  end)
+
+  h.it("agent: a key-shaped session id is parsed, thread suffix included", function()
+    reset_pending()
+    local session = fake_session()
+    session.session_id = "agent:main:proj-a1b2c3"
+    h.eq("main", OC.winbar_parts(session)[1], "agent:<name>:<slug> parses the name")
+    session.session_id = "agent:my-agent:proj-a1b2c3-deadbeef"
+    h.eq("my-agent", OC.winbar_parts(session)[1], "a thread-suffixed key parses the same")
+  end)
+
+  h.it("agent: the index entry's agent_session_id is the next source", function()
+    reset_pending()
+    local sid = "sess-t12-index"
+    Sessions.remove(sid)
+    Sessions.save({
+      session_id = sid,
+      provider = "openclaw",
+      cwd = dir_t12,
+      agent_session_id = "agent:indexed-agent:proj-x",
+    })
+    local session = fake_session()
+    session.session_id = sid -- not key-shaped: falls through to the index
+    h.eq("indexed-agent", OC.winbar_parts(session)[1])
+    Sessions.remove(sid)
+  end)
+
+  h.it("agent: config.openclaw.agent is the fallback, defaulting to main", function()
+    reset_pending()
+    local session = fake_session()
+    session.session_id = "sess-t12-plain" -- not key-shaped, not indexed
+    h.is_nil(Sessions.get(session.session_id), "precondition: no index entry")
+    local saved = emeth.config.openclaw
+    emeth.config.openclaw = nil
+    h.eq("main", OC.winbar_parts(session)[1], "no config: the default agent")
+    emeth.config.openclaw = { agent = "configured-agent" }
+    h.eq("configured-agent", OC.winbar_parts(session)[1], "the configured agent wins over the default")
+    emeth.config.openclaw = { agent = "" }
+    h.eq("main", OC.winbar_parts(session)[1], "an empty agent falls back to main")
+    emeth.config.openclaw = saved
+  end)
+
+  h.it("thinking: mode_id is the primary source, thought_level the fallback", function()
+    reset_pending()
+    local session = fake_session()
+    session.extensions = { mode_id = "high" }
+    h.eq("high", OC.winbar_parts(session)[2], "mode_id renders bare as the second part")
+
+    session = fake_session()
+    session.extensions = { config_options = { thought_level = { currentValue = "xhigh" } } }
+    h.eq("xhigh", OC.winbar_parts(session)[2], "the option's current value stands in for mode_id")
+
+    session = fake_session()
+    session.extensions = {
+      mode_id = "high",
+      config_options = { thought_level = { currentValue = "xhigh" } },
+    }
+    h.eq("high", OC.winbar_parts(session)[2], "mode_id wins when both are known")
+  end)
+
+  h.it("thinking: omitted when neither source is known", function()
+    reset_pending()
+    local session = fake_session()
+    session.extensions = {}
+    h.eq({ "main" }, OC.winbar_parts(session), "agent-only composition when the level is unknown")
+  end)
+
+  h.it("composes both parts bare for the common case", function()
+    reset_pending()
+    local session = fake_session()
+    session.session_id = "agent:my-agent:proj-a1b2c3"
+    session.extensions = { mode_id = "high" }
+    h.eq({ "my-agent", "high" }, OC.winbar_parts(session))
+  end)
+
+  vim.fn.delete(sandbox_t12, "rf")
+end)

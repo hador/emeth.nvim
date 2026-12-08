@@ -55,6 +55,22 @@ local function project_slug(cwd)
   return ("%s-%s"):format(sanitize(base), vim.fn.sha256(cwd):sub(1, 6))
 end
 
+---Extract the agent segment from a Gateway session key (`agent:<name>:...`).
+---Thread-suffixed keys (`agent:<name>:<slug>-<token>`) match the same way; a
+---non-key string (an ACP handle, an incognito id, ...) yields nil.
+---@param key unknown
+---@return string|nil
+local function agent_from_key(key)
+  if type(key) ~= "string" then
+    return nil
+  end
+  local agent = key:match("^agent:([^:]+):")
+  if type(agent) == "string" and agent ~= "" then
+    return agent
+  end
+  return nil
+end
+
 ---The Gateway holds the session history; nothing local can go stale, and
 ---`session/load` decides resumability, so every entry stays valid (T7).
 ---`transcript_path` returns nil for every entry -- the class's own way of
@@ -101,6 +117,61 @@ function M.build_session_meta(emeth_config, kind)
   end
   pending_key = key
   return { sessionKey = key }
+end
+
+---Winbar left-segment parts: the agent name and the thinking level, both
+---displayed bare. Consulted by the integration's `compose_left` through the
+---optional `winbar_parts` hook, so it must stay side-effect-free and cheap
+---(it runs on every left-segment refresh).
+---
+---Agent — first available of:
+---  1. `pending_key`: the key the latest `session/new` proposed (not consumed
+---     here; the boundary listener owns it);
+---  2. `session.session_id` when it is itself a Gateway key;
+---  3. the index entry's `agent_session_id` (same key shape);
+---  4. `config.openclaw.agent`, defaulting to `"main"`.
+---
+---Thinking — `session.extensions.mode_id` (the bridge's `modes.currentModeId`,
+---recorded from every new/load response), else the `thought_level` config
+---option's current value. Any source missing ⇒ that part is omitted; the
+---agent part always resolves (source 4), the thinking part only when known.
+---@param session acp.Session
+---@return string[]
+function M.winbar_parts(session)
+  local parts = {}
+
+  -- Agent: proposed key → key-shaped session id → index entry → config.
+  local agent = agent_from_key(pending_key)
+  if not agent and type(session.session_id) == "string" and session.session_id ~= "" then
+    agent = agent_from_key(session.session_id)
+    if not agent then
+      local entry = Sessions.get(session.session_id)
+      if entry then
+        agent = agent_from_key(entry.agent_session_id)
+      end
+    end
+  end
+  if not agent then
+    local cfg = require("emeth").config
+    agent = cfg and cfg.openclaw and cfg.openclaw.agent
+    if type(agent) ~= "string" or agent == "" then
+      agent = "main"
+    end
+  end
+  parts[#parts + 1] = agent
+
+  -- Thinking level: mode_id first, the thought_level option as fallback.
+  local exts = session.extensions or {}
+  local thinking = exts.mode_id
+  if type(thinking) ~= "string" or thinking == "" then
+    local option = exts.config_options and exts.config_options.thought_level
+    thinking = option and option.currentValue
+  end
+  if type(thinking) == "string" and thinking ~= "" then
+    parts[#parts + 1] = thinking
+  end
+
+  return parts
 end
 
 ---Hook openclaw behaviour into the ACP integration.
