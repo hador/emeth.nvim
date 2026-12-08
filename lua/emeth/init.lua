@@ -249,13 +249,21 @@ end
 ---aged out of the agent's own retention), and it will fail identically forever.
 ---Only a failed *load* evicts: when the agent itself failed to start (`stage ==
 ---"connect"`, e.g. npx offline), the session is fine and must survive the retry.
+---A provider may narrow eviction further with its `unloadable` predicate (see
+---acp.ProviderConfig): with one set, only the errors it calls definitive evict.
 ---Defined ahead of `connect`, whose auto-resume uses it.
 ---@param session_id string
+---@param provider? string  The session's provider; falls back to the active one
 ---@return fun(err: any, stage?: "connect"|"load")
-local function forget_unloadable(session_id)
+local function forget_unloadable(session_id, provider)
   return function(err, stage)
     if err and stage ~= "connect" then
-      require("emeth.sessions").remove(session_id)
+      provider = provider or M._provider
+      local cfg = provider and require("emeth.acp").config.providers[provider]
+      local unloadable = cfg and cfg.unloadable
+      if not unloadable or unloadable(err) then
+        require("emeth.sessions").remove(session_id)
+      end
     end
   end
 end
@@ -273,7 +281,7 @@ local function connect(provider, opts)
     local last = Sessions.list(vim.fn.getcwd(), provider)[1]
     if last then
       resumed = true
-      integration.connect_and_load(last.session_id, forget_unloadable(last.session_id))
+      integration.connect_and_load(last.session_id, forget_unloadable(last.session_id, provider))
     end
   end
   if not resumed then
@@ -369,14 +377,14 @@ function M.resume(session_id, provider)
       M._set_integration(nil, nil)
     elseif M._integration.load_session then
       ensure_sidebar_open()
-      M._integration.load_session(session_id, forget_unloadable(session_id))
+      M._integration.load_session(session_id, forget_unloadable(session_id, provider))
       return
     end
   end
 
   with_provider(provider, function(resolved)
     local integration = start_integration(resolved)
-    integration.connect_and_load(session_id, forget_unloadable(session_id))
+    integration.connect_and_load(session_id, forget_unloadable(session_id, resolved))
   end)
 end
 

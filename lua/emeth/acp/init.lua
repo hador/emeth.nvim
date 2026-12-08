@@ -24,6 +24,9 @@ local Session = require("emeth.acp.session")
 ---  Where a path this agent reports opens locally (gf/gd), e.g. `"oil-ssh://host/" .. path`; `ctx` names
 ---  the session it came from. Return false when it can't be opened, nil for the default (as when unset):
 ---  a remote provider's paths don't open; anyone else's open as-is.
+---@field unloadable? fun(err: table): boolean  Eviction predicate for failed loads: when set, a failed
+---  load evicts the session only when the predicate returns true for the error and the failure stage is
+---  not `"connect"`; nil keeps the current behavior (any failed load evicts).
 
 ---@class acp.Module
 ---@field config acp.Config
