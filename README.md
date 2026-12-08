@@ -140,6 +140,8 @@ require("emeth").setup({
   paste_fold_min_chars = 1000,  -- ...or this many characters
   show_title = true,            -- the centered "✦ אמת" winbar title
   slow_connect_ms = 10000,      -- nudge when a connect takes this long (0 disables)
+  sync_remote_sessions = true,  -- after connect/resume, pull the agent's own session
+                                -- list into the index (never spawns an agent)
   tool_header_max_chars = 100,  -- clamp a collapsed tool row's header (K shows the rest)
   diff_collapse_lines = 30,     -- diffs longer than this start folded behind K
   thinking_collapse_lines = 16, -- thoughts longer than this start folded behind K
@@ -274,7 +276,7 @@ type-to-filter, so press `<Esc>` first (the keys are normal-mode):
 | `r` | **rename** | emeth only (the title it shows; cosmetic) |
 | `d` | **forget** | emeth only — drops emeth's bookmark; the session stays resumable from the provider itself |
 | `D` | **delete** | agent **+** emeth — destroys the session's history everywhere, irreversible; refused for the active session |
-| `S` | **sync** | prune every `gone` row from emeth's index in one pass |
+| `S` | **sync** | pull the agent's own session list into the index (when a chat is live), then prune every `gone` row in one pass |
 
 The difference between `d` and `D`: **forget** only removes emeth's pointer — the
 underlying session is untouched and can still be resumed by the provider's own

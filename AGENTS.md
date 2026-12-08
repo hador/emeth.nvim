@@ -1,9 +1,12 @@
 # Agent Guide — emeth.nvim
 
 ACP (Agent Client Protocol) chat sidebar for Neovim ≥ 0.10. Talks to coding agents
-(claude-code, gemini-cli, goose, codex, kiro-cli, opencode, openclaw) as ACP clients: they are
-spawned as subprocesses, communicate over JSON-RPC, and emeth renders their transcripts
-in a split sidebar with an edit-able input buffer.
+as ACP clients: they are spawned as subprocesses, communicate over JSON-RPC, and emeth
+renders their transcripts in a split sidebar with an edit-able input buffer.
+[README](README.md) is the user-facing source of truth — supported CLIs
+(§Requirements), commands and Lua API (§Usage), configuration, and the whole extension
+surface. This guide keeps only what an agent needs to work in the repo and points at
+README for everything else.
 
 ## Public repository (hard rule)
 
@@ -47,14 +50,13 @@ All from the repo root:
 Four layers, roughly top-to-bottom:
 
 ```
-plugin/emeth.lua          User commands: :Emeth [provider], :EmethNew, :EmethClose,
-                          :EmethToggle, :EmethZoom, :EmethHistory
+plugin/emeth.lua          User commands — the full set is in README §Usage › Commands
 lua/emeth/init.lua        Top level: config defaults (M.config), sidebar/view
                           lifecycle, provider resolution, resume/history.
-                          API: setup, open(provider, opts), close, toggle, zoom,
-                          resume, history, destroy_session, cancel, send_selection,
-                          get_sidebar. Module state: file-locals _view/_sidebar,
-                          exported fields M._integration/M._provider/M._closing.
+                          Public Lua API: README §Usage › Lua API; internal-only
+                          additions: destroy_session, get_sidebar. Module state:
+                          file-locals _view/_sidebar, exported fields
+                          M._integration/M._provider/M._closing.
 lua/emeth/ui/*, layout/*  Rendering: ChatView (result + input buffers), prompt queue,
                           paste folding, winbar, pickers, sidebar layout
 lua/emeth/acp/*           ACP core: JSON-RPC client, Session API, elicitations, types
@@ -63,7 +65,7 @@ lua/emeth/integrations/*  Glue between Session and ChatView + per-provider exten
 
 Support modules: `sessions.lua` (local session index), `message.lua` (protocol-agnostic
 message model), `commands.lua` (slash-command registry), `mentions.lua` (`@path[:Lx-Ly]`
-tokens: file context is what the prompt text mentions, sent with that prompt only), `target.lua` (source-window
+tokens; README §Mentions owns the semantics), `target.lua` (source-window
 routing for file opens), `util.lua`, `validity.lua` (can an indexed session still be
 resumed), `health.lua` (provider PATH check; `:checkhealth emeth` resolves to
 `require("emeth.health").check()` via Neovim's `lua/**/emeth/health.lua` rtp lookup
@@ -71,49 +73,51 @@ resumed), `health.lua` (provider PATH check; `:checkhealth emeth` resolves to
 
 ### ACP core (`lua/emeth/acp/`)
 
-- `init.lua` — provider registry `M.config.providers` (each: required `command`,
-  optional `args`, `env`, `pass_env`, `auth_method`, `capabilities`, `capabilities_meta`,
-  `unloadable` — a failed load evicts the index entry only when the predicate calls the error
-  definitive; without one, any failed load evicts), plus `debug` and `auto_approve_tools`
-  (default **false**).
+- `init.lua` — provider registry `M.config.providers` plus the global `debug` and
+  `auto_approve_tools` (default **false**) knobs. The provider fields users configure are
+  the ones enumerated in [README §Configuration](README.md#configuration) (per-provider
+  options table) — keep that table in sync; beyond it the registry carries two
+  protocol-level fields: `capabilities` and `capabilities_meta`, merged into the
+  `clientCapabilities` advertised at `initialize`.
 - `client.lua` — JSON-RPC transport and session methods: `initialize`, `authenticate`,
   `session/new`, `session/load`, `session/prompt`, `session/cancel` (notification),
   `session/close`, `session/delete`, `session/fork`, `session/set_config_option`, plus
   generic `request`; inbound handlers for `session/update`, `session/request_permission`,
   `elicitation/create`, `fs/read_text_file`, `fs/write_text_file`, with fallback routing
   to provider extension `on_request`/`on_notification`.
-- `session.lua` — `Session` class: lifecycle, event emitter
-  (`on` events: `update`, `notification`, `file_written`, `permission`, `elicitation`, `boundary`,
-  `exit`).
+- `session.lua` — `Session` class: lifecycle and event emitter. The events it emits are
+  the extension-facing `session:on` list in [README §'Calls and events available to
+  extensions'](README.md#calls-and-events-available-to-extensions) — keep it in sync.
 - `elicitation.lua` — elicitation schema logic (pure spec, no UI knowledge).
 - `types.lua` — `---@meta` type definitions for the protocol.
 
 ### Integration layer (`lua/emeth/integrations/`)
 
 `acp.lua` is the generic glue: `M.setup_integration(view, session) → integration`,
-assigned to `view.integration`. Its return table provides `connect`, `load_session`,
-`connect_and_load`, `new_session`, `fork`, `rewind(meta)`, `disconnect`, `cancel`,
-`resync_winbar`, `session_id`, `is_busy` (whether a `session/prompt` is in flight), plus the
-extension setters (`set_transform_update`,
-`set_transform_elicitation`, `set_steering`) that a provider extension populates and `set_steer_state`
-(moves a queued steer marker). Session boundaries (`new_session`, `load_session`) also call
-`Winbar.clear_context()`, so a stale context % never survives into the next session. README "Calls and
-events available to extensions" is the public surface for
-extensions; keep it in sync when any of these change.
+assigned to `view.integration`. The extension-facing part of that table (`session_id`,
+`is_busy`, `resync_winbar`, `set_steer_state`, `settle_turn`, and the setters a provider
+extension populates) is documented in [README §'Calls and events available to
+extensions'](README.md#calls-and-events-available-to-extensions) and [§'Per-session
+callbacks'](README.md#per-session-callbacks); that README surface is the public one — keep
+it in sync when any of these change. Everything else on the table is internal, called by
+emeth core rather than extensions: `connect`, `load_session`, `connect_and_load`,
+`new_session`, `fork`, `rewind(meta)`, `disconnect`, `cancel`, and
+`sync_remote_session_list` (ingests the agent's `session/list` — the picker's `S` key, and
+after every connect/resume while the `sync_remote_sessions` config option is on).
+Session boundaries (`new_session`, `load_session`) also call `Winbar.clear_context()`
+([README §Winbar API](README.md#winbar-api)).
 
 Provider extensions are **optional hooks** loaded from
 `lua/emeth/integrations/<provider>.lua` (only `claude-code.lua`, `opencode.lua`,
-`kiro-cli.lua`, `openclaw.lua` exist): `setup(session, view) → cleanup`,
-`build_session_meta(emeth_config, kind)`, `format_mode(mode_id)`, `format_model(model_id)`,
-`winbar_parts(session)` (extra bare parts between the winbar's provider name and the session title).
-Extensions may also register in-place
-transforms (`set_transform_update` / `set_transform_elicitation`) or steering (`set_steering`) during `setup`.
-The bundled `openclaw.lua` proposes a deterministic per-project Gateway session key on `session/new`
-(the Gateway reattaches to the project's session instead of orphaning it), records the handle→key
-binding in the index at the session's `boundary` event (`agent_session_id`), registers `/new-thread`
-(a fresh unique thread in the same project), contributes the winbar's agent name and thinking level
-via `winbar_parts`, and exports a `session_store` marked `always_valid` — the Gateway holds the
-history, so `session/load` alone decides resumability (there is deliberately no rewind surface).
+`kiro-cli.lua`, `openclaw.lua` exist). The full hook set — and the per-session callback
+setters — is documented in [README §'Provider hooks
+reference'](README.md#provider-hooks-reference) and [§'Per-session
+callbacks'](README.md#per-session-callbacks); that README surface is the public one, keep
+it in sync when the hook surface changes. The bundled `openclaw.lua` is the most involved
+extension; [README §openclaw](README.md#openclaw) documents all of its behavior
+user-facing. Code-level facts README doesn't spell out: its `session_store` is marked
+`always_valid` (the provider keeps no local artifacts, so the agent's `session/load` alone
+decides resumability), and the lack of a rewind surface for it is deliberate.
 The generic layer knows only this shape — it knows nothing about specific agents.
 
 Split-out submodules: `acp_updates.lua` (one handler per `sessionUpdate` type),
@@ -128,8 +132,9 @@ Split-out submodules: `acp_updates.lua` (one handler per `sessionUpdate` type),
   elicitations; only the head prompt is live.
 - `paste_fold.lua` — collapses large pastes in the input buffer to one placeholder line.
 - `render.lua` — pure message renderer: `render_message(msg, messages) → Line[]` (testable without a window).
-- `winbar.lua`, `session_picker.lua`, `line.lua`, `highlights.lua`; `layout/sidebar.lua`
-  arranges the result/input split.
+- `winbar.lua`, `session_picker.lua`, `timestamps.lua` (when a transcript message shows
+  its time — pure, asked per message as the view paints), `line.lua`, `highlights.lua`;
+  `layout/sidebar.lua` arranges the result/input split.
 
 ## Invariants & gotchas (verified against the code)
 

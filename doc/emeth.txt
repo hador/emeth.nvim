@@ -76,6 +76,7 @@ Call `require("emeth").setup(opts)` with any of the following: >lua
       close = { normal = "q" },  -- hide (session keeps running)
       switch_window = { normal = { "<Tab>", "<S-Tab>" }, insert = { "<Tab>", "<S-Tab>" } },
       open_file = { normal = { "gf", "gd" } },
+      open_url = { normal = "gx" },
       zoom = { normal = "<leader>ez" },
       expand_paste = { normal = { "za", "zo" } },
     },
@@ -99,6 +100,8 @@ Call `require("emeth").setup(opts)` with any of the following: >lua
     tool_header_max_chars = 100,  -- clamp collapsed tool headers
     diff_collapse_lines = 30,     -- longer diffs start folded behind K
     thinking_collapse_lines = 16, -- longer thoughts start folded behind K
+    timestamps = { enabled = true, format = "%H:%M", -- times in the transcript
+                   day_format = "%a %d %b", gap_minutes = 5 },
     claude_code = { extra_args = nil },        -- CLI flags for claude
     kiro_cli = { mode = nil, rewind_key = "R" },
     openclaw = { agent = "main" },  -- session-key agent (|emeth-openclaw|)
@@ -287,6 +290,8 @@ Result buffer. These act on the message under the cursor:
              under the cursor (`kiro_cli.rewind_key`); no rewind for
              openclaw (|emeth-openclaw|)
   `gf` / `gd`    Open the file path under the cursor in the code window
+  `gx`           Open the URL under the cursor in the browser; where no browser
+             can be opened, copy it to the clipboard
 
 ==============================================================================
 8. AGENT INTERACTION                                 *emeth-agent-interaction*
