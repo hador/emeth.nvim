@@ -116,7 +116,7 @@ local function update_entry(session_id, fn)
   end
 end
 
----@param entry { session_id: string, provider: string, cwd: string, title?: string, forked_from?: string }
+---@param entry { session_id: string, provider: string, cwd: string, title?: string, forked_from?: string, agent_session_id?: string }
 function M.save(entry)
   local entries = read_index()
   local now = now_iso()
@@ -132,6 +132,12 @@ function M.save(entry)
       if entry.forked_from and not e.forked_from then
         e.forked_from = entry.forked_from
       end
+      -- The durable provider-side id is write-once the same way: later saves
+      -- that don't carry it never clear it, and a re-save never overwrites a
+      -- known one.
+      if entry.agent_session_id and not e.agent_session_id then
+        e.agent_session_id = entry.agent_session_id
+      end
       e.updated_at = now
       write_index(entries)
       return
@@ -144,6 +150,7 @@ function M.save(entry)
     title = entry.title,
     title_source = "auto",
     forked_from = entry.forked_from,
+    agent_session_id = entry.agent_session_id,
     created_at = now,
     updated_at = now,
   }
@@ -214,7 +221,11 @@ end
 --- record for that provider). `updated_at` takes the *later* of the two, so an
 --- import never demotes a session just used in emeth. `forked_from` is
 --- local-only lineage and untouched (forks are otherwise imported like any
---- other entry). Returns `{ imported, updated }`.
+--- other entry). A row whose `session_id` equals an existing entry's
+--- `agent_session_id` also matches (provider-scoped only), so a handle-keyed
+--- local entry and its agent-side list row merge instead of duplicating; when
+--- several entries match, the first one in the index wins. Returns
+--- `{ imported, updated }`.
 ---@param rows { session_id: string, cwd?: string, title?: string, updated_at?: string }[]
 ---@param provider string
 ---@return { imported: integer, updated: integer }
@@ -225,7 +236,13 @@ function M.import(rows, provider)
     if type(row) == "table" and type(row.session_id) == "string" and row.session_id ~= "" then
       local e
       for _, cand in ipairs(entries) do
-        if cand.session_id == row.session_id and cand.provider == provider then
+        -- Exact (session_id, provider) match, or the dedupe bridge: the row's
+        -- id equals an entry's durable agent_session_id. Provider-scoped only --
+        -- an id is scoped to the provider that minted it, never across providers.
+        if
+          cand.provider == provider
+          and (cand.session_id == row.session_id or cand.agent_session_id == row.session_id)
+        then
           e = cand
           break
         end

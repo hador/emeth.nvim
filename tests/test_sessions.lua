@@ -56,6 +56,24 @@ h.describe("Sessions", function()
     h.eq("t", Sessions.get("b").title)
   end)
 
+  h.it("save carries agent_session_id", function()
+    reset()
+    Sessions.save({ session_id = "s1", provider = "openclaw", cwd = "/tmp", agent_session_id = "agent:main:proj-aaa" })
+    h.eq("agent:main:proj-aaa", Sessions.get("s1").agent_session_id)
+  end)
+
+  h.it("agent_session_id is write-once: a later save without it keeps it", function()
+    reset()
+    Sessions.save({ session_id = "s1", provider = "openclaw", cwd = "/tmp", agent_session_id = "agent:main:proj-aaa" })
+    -- a lazy save carrying no agent id must not clear it ...
+    Sessions.save({ session_id = "s1", provider = "openclaw", cwd = "/tmp", title = "t" })
+    h.eq("agent:main:proj-aaa", Sessions.get("s1").agent_session_id)
+    h.eq("t", Sessions.get("s1").title)
+    -- ... and a re-save with a different value must not overwrite the known one
+    Sessions.save({ session_id = "s1", provider = "openclaw", cwd = "/tmp", agent_session_id = "another-key" })
+    h.eq("agent:main:proj-aaa", Sessions.get("s1").agent_session_id)
+  end)
+
   h.it("remove", function()
     reset()
     Sessions.save({ session_id = "s1", provider = "test", cwd = "/tmp" })
@@ -185,6 +203,56 @@ h.describe("Sessions.import", function()
     local gemini = Sessions.list("/other", "gemini")
     h.eq(1, #gemini)
     h.eq("gemini title", gemini[1].title)
+  end)
+
+  h.it("merges a key row into the agent_session_id-matching entry without duplicating", function()
+    reset()
+    local key = "agent:main:proj-aaa"
+    Sessions.save({ session_id = "h1", provider = "openclaw", cwd = "/proj", agent_session_id = key })
+    local r = Sessions.import({ { session_id = key, cwd = "/other", title = "Gateway title" } }, "openclaw")
+    h.eq(0, r.imported)
+    h.eq(1, r.updated)
+    local e = Sessions.get("h1")
+    h.eq("Gateway title", e.title)
+    h.eq("/other", e.cwd) -- cwd adoption unchanged
+    h.eq(key, e.agent_session_id)
+    h.eq(1, #Sessions.list_all("openclaw")) -- merged, not duplicated
+  end)
+
+  h.it("never matches agent_session_id across providers", function()
+    reset()
+    local key = "agent:main:proj-aaa"
+    Sessions.save({ session_id = "h1", provider = "openclaw", cwd = "/proj", agent_session_id = key })
+    local r = Sessions.import({ { session_id = key, title = "other agent" } }, "kiro")
+    h.eq(1, r.imported)
+    h.eq(0, r.updated)
+    h.is_nil(Sessions.get("h1").title)
+    local kiro = Sessions.list_all("kiro")
+    h.eq(1, #kiro)
+    h.eq(key, kiro[1].session_id)
+  end)
+
+  h.it("exact (session_id, provider) matching is unchanged", function()
+    reset()
+    Sessions.save({ session_id = "s1", provider = "opencode", cwd = "/tmp", agent_session_id = "K" })
+    local r = Sessions.import({ { session_id = "s1", title = "exact" } }, "opencode")
+    h.eq(0, r.imported)
+    h.eq(1, r.updated)
+    h.eq("exact", Sessions.get("s1").title)
+    h.eq(1, #Sessions.list_all("opencode"))
+  end)
+
+  h.it("several handles on one key: import updates the first match, both entries stay valid", function()
+    reset()
+    local key = "agent:main:proj-aaa"
+    Sessions.save({ session_id = "h1", provider = "openclaw", cwd = "/proj", agent_session_id = key })
+    Sessions.save({ session_id = "h2", provider = "openclaw", cwd = "/proj", agent_session_id = key })
+    local r = Sessions.import({ { session_id = key, title = "Gateway title" } }, "openclaw")
+    h.eq(0, r.imported)
+    h.eq(1, r.updated)
+    h.eq("Gateway title", Sessions.get("h1").title) -- first match updated
+    h.is_nil(Sessions.get("h2").title) -- the other handle stays valid, untouched
+    h.eq(2, #Sessions.list_all("openclaw"))
   end)
 
   h.it("skips malformed rows without writing", function()
