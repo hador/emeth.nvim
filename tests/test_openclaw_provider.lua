@@ -172,3 +172,209 @@ h.describe("forget_unloadable consults the provider predicate", function()
   -- (test_sidebar.lua asserts against window geometry) start clean.
   emeth.close()
 end)
+
+-- ── The openclaw extension module ─────────────────────────────────
+-- Session-key computation, the always_valid store, the boundary binding,
+-- and /new-thread. Module-test style per tests/test_kiro_cli.lua.
+
+local OC = require("emeth.integrations.openclaw")
+local Commands = require("emeth.commands")
+
+-- Sandbox for the slug tests: two dirs sharing the basename `proj`, plus one
+-- whose basename carries characters the slug must sanitize.
+local sandbox = vim.fn.stdpath("state") .. "/emeth-t8"
+local dir_a = sandbox .. "/alpha/proj"
+local dir_b = sandbox .. "/beta/proj"
+local dir_odd = sandbox .. "/odd:name with spaces"
+vim.fn.mkdir(dir_a, "p")
+vim.fn.mkdir(dir_b, "p")
+vim.fn.mkdir(dir_odd, "p")
+
+---Minimal acp.Session stand-in: the event API plus the fields the boundary
+---listener reads.
+local function fake_session()
+  local session = { session_id = nil, cwd = nil }
+  local listeners = {}
+  session.on = function(_, event, fn)
+    listeners[event] = listeners[event] or {}
+    listeners[event][#listeners[event] + 1] = fn
+  end
+  session.off = function(_, event, fn)
+    local list = listeners[event]
+    if not list then
+      return
+    end
+    for i, f in ipairs(list) do
+      if f == fn then
+        table.remove(list, i)
+        return
+      end
+    end
+  end
+  session.fire = function(_, event)
+    for _, fn in ipairs(listeners[event] or {}) do
+      fn()
+    end
+  end
+  return session
+end
+
+---Minimal chat_ui.ChatView stand-in: counts message-action registrations (the
+---no-rewind assertion) and new_session calls.
+local function fake_view()
+  local view = { actions = 0, new_sessions = 0 }
+  view.add_action = function()
+    view.actions = view.actions + 1
+  end
+  view.integration = {
+    new_session = function()
+      view.new_sessions = view.new_sessions + 1
+    end,
+  }
+  return view
+end
+
+---Run `fn` inside `dir`, restoring the process cwd afterwards even on failure.
+local function with_cwd(dir, fn)
+  local saved = vim.fn.getcwd()
+  vim.api.nvim_set_current_dir(dir)
+  local ok, err = pcall(fn)
+  vim.api.nvim_set_current_dir(saved)
+  if not ok then
+    error(err)
+  end
+end
+
+h.describe("openclaw extension module", function()
+  h.it("requires with no side effects", function()
+    h.eq("function", type(OC.build_session_meta))
+    h.eq("function", type(OC.setup))
+    h.eq("table", type(OC.session_store))
+    h.is_nil(Commands.get("new-thread"), "require alone registers nothing")
+  end)
+
+  h.it("session_store is always_valid and reports no transcript", function()
+    h.eq(true, OC.session_store.always_valid, "the Gateway holds the history; nothing local goes stale")
+    h.is_nil(OC.session_store.transcript_path({}, ""), "no local transcript file exists")
+  end)
+
+  h.it("derives the same key for the same cwd", function()
+    with_cwd(dir_a, function()
+      local first = OC.build_session_meta({}, "new")
+      local second = OC.build_session_meta({}, "new")
+      h.eq(first.sessionKey, second.sessionKey, "the key is deterministic per project")
+      h.is_true(
+        first.sessionKey:match("^agent:main:proj%-%w+$") ~= nil,
+        "key shape agent:<agent>:<slug>: " .. tostring(first.sessionKey)
+      )
+    end)
+  end)
+
+  h.it("tells apart checkouts that share a basename", function()
+    with_cwd(dir_a, function()
+      local key_a = OC.build_session_meta({}, "new").sessionKey
+      with_cwd(dir_b, function()
+        local key_b = OC.build_session_meta({}, "new").sessionKey
+        h.is_true(key_a ~= key_b, "the path hash keeps them distinct")
+      end)
+    end)
+  end)
+
+  h.it("defaults the agent to main and honours the configured one", function()
+    with_cwd(dir_a, function()
+      h.is_true(OC.build_session_meta({}, "new").sessionKey:match("^agent:main:") ~= nil, "no config: agent is main")
+      h.is_true(
+        OC.build_session_meta({ openclaw = { agent = "secondary" } }, "new").sessionKey:match("^agent:secondary:")
+          ~= nil,
+        "configured agent wins"
+      )
+      h.is_true(
+        OC.build_session_meta({ openclaw = { agent = "" } }, "new").sessionKey:match("^agent:main:") ~= nil,
+        "empty agent falls back to main"
+      )
+    end)
+  end)
+
+  h.it("sanitizes the basename into the key character class", function()
+    with_cwd(dir_odd, function()
+      local key = OC.build_session_meta({}, "new").sessionKey
+      h.is_true(
+        key:match("^agent:main:odd%-name%-with%-spaces%-%w+$") ~= nil,
+        "spaces and colons become hyphens: " .. key
+      )
+    end)
+  end)
+
+  h.it("proposes nothing on a load, and clears a stale proposal", function()
+    h.is_nil(OC.build_session_meta({}, "load"), "load returns nil meta")
+    -- A failed session/new can leave a key pending; the next load must clear
+    -- it so the key can never bind to an unrelated session's boundary.
+    with_cwd(dir_a, function()
+      OC.build_session_meta({}, "new")
+    end)
+    OC.build_session_meta({}, "load")
+    local session = fake_session()
+    local view = fake_view()
+    local cleanup = OC.setup(session, view)
+    session.session_id = "sess-t8-stale"
+    session.cwd = dir_a
+    session:fire("boundary")
+    h.is_nil(Sessions.get("sess-t8-stale"), "a stale proposal records nothing")
+    cleanup()
+  end)
+
+  h.it("/new-thread arms a one-shot unique key and starts a new session", function()
+    local session = fake_session()
+    local view = fake_view()
+    local cleanup = OC.setup(session, view)
+    with_cwd(dir_a, function()
+      local cmd = Commands.get("new-thread")
+      h.is_true(cmd ~= nil, "setup registers /new-thread")
+      h.eq("builtin", cmd.source, "builtin survives command refreshes")
+      cmd.execute("")
+      h.eq(1, view.new_sessions, "it starts a new session when one is live")
+      local fresh = OC.build_session_meta({}, "new").sessionKey
+      local _, suffix = fresh:match("^(agent:main:proj%-%w+%-)(%w+)$")
+      h.is_true(suffix ~= nil and #suffix == 8, "fresh key carries a short suffix: " .. fresh)
+      local durable = OC.build_session_meta({}, "new").sessionKey
+      h.is_true(durable:match("^agent:main:proj%-%w+$") ~= nil, "the flag is consumed: " .. durable)
+      cmd.execute("")
+      local fresh_again = OC.build_session_meta({}, "new").sessionKey
+      h.is_true(fresh_again ~= fresh, "each fresh thread gets its own key: " .. fresh_again)
+    end)
+    cleanup()
+    h.is_nil(Commands.get("new-thread"), "cleanup unregisters /new-thread")
+  end)
+
+  h.it("records the proposed key at the boundary, once, write-once", function()
+    local session = fake_session()
+    local view = fake_view()
+    local cleanup = OC.setup(session, view)
+    local proposed
+    with_cwd(dir_a, function()
+      proposed = OC.build_session_meta({}, "new").sessionKey
+    end)
+    session.session_id = "sess-t8-boundary"
+    session.cwd = dir_a
+    session:fire("boundary")
+    local entry = Sessions.get("sess-t8-boundary")
+    h.eq(proposed, entry and entry.agent_session_id, "the boundary records the proposed key")
+    h.eq("openclaw", entry.provider)
+    session:fire("boundary")
+    Sessions.save({ session_id = "sess-t8-boundary", provider = "openclaw", cwd = dir_a })
+    entry = Sessions.get("sess-t8-boundary")
+    h.eq(proposed, entry.agent_session_id, "a later save without the field never clears it")
+    cleanup()
+    Sessions.remove("sess-t8-boundary")
+  end)
+
+  h.it("registers no rewind surface", function()
+    local session = fake_session()
+    local view = fake_view()
+    local cleanup = OC.setup(session, view)
+    h.eq(0, view.actions, "D3: omission is the mechanism -- no action is added")
+    cleanup()
+  end)
+
+  vim.fn.delete(sandbox, "rf")
+end)
