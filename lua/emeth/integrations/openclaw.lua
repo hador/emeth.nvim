@@ -131,10 +131,14 @@ end
 ---  3. the index entry's `agent_session_id` (same key shape);
 ---  4. `config.openclaw.agent`, defaulting to `"main"`.
 ---
----Thinking — `session.extensions.mode_id` (the bridge's `modes.currentModeId`,
----recorded from every new/load response), else the `thought_level` config
----option's current value. Any source missing ⇒ that part is omitted; the
----agent part always resolves (source 4), the thinking part only when known.
+---Thinking — the `thought_level` config option's current value first, else
+---`session.extensions.mode_id` (the bridge's `modes.currentModeId`, recorded
+---from every new/load response). The option goes first because a change made
+---through emeth's own picker lands in its `currentValue` immediately (the
+---`set_config_option` response carries it), while the modes channel only
+---refreshes on the next new/load — the bridge does not push mode changes
+---while idle. Any source missing ⇒ that part is omitted; the agent part
+---always resolves (source 4), the thinking part only when known.
 ---@param session acp.Session
 ---@return string[]
 function M.winbar_parts(session)
@@ -160,12 +164,14 @@ function M.winbar_parts(session)
   end
   parts[#parts + 1] = agent
 
-  -- Thinking level: mode_id first, the thought_level option as fallback.
+  -- Thinking level: the thought_level option first (the live surface — a
+  -- picker change updates its currentValue at once, while mode_id only
+  -- refreshes on the next new/load), mode_id as the fallback.
   local exts = session.extensions or {}
-  local thinking = exts.mode_id
+  local option = exts.config_options and exts.config_options.thought_level
+  local thinking = option and option.currentValue
   if type(thinking) ~= "string" or thinking == "" then
-    local option = exts.config_options and exts.config_options.thought_level
-    thinking = option and option.currentValue
+    thinking = exts.mode_id
   end
   if type(thinking) == "string" and thinking ~= "" then
     parts[#parts + 1] = thinking

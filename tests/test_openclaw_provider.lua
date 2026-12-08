@@ -382,8 +382,8 @@ h.describe("openclaw extension module", function()
 end)
 -- ── The winbar_parts hook ──────────────────────────────────────
 -- Left-segment part derivation (design D4): the agent from four sources in a
--- fixed order, the thinking level from mode_id with a thought_level fallback,
--- bare display, omit-when-missing, side-effect-free.
+-- fixed order, the thinking level from the thought_level option with a
+-- mode_id fallback, bare display, omit-when-missing, side-effect-free.
 
 h.describe("openclaw winbar_parts", function()
   -- The t8 sandbox is gone by the time this block runs; build_session_meta
@@ -456,22 +456,25 @@ h.describe("openclaw winbar_parts", function()
     emeth.config.openclaw = saved
   end)
 
-  h.it("thinking: mode_id is the primary source, thought_level the fallback", function()
+  h.it("thinking: the thought_level option is the primary source, mode_id the fallback", function()
     reset_pending()
     local session = fake_session()
     session.extensions = { mode_id = "high" }
-    h.eq("high", OC.winbar_parts(session)[2], "mode_id renders bare as the second part")
+    h.eq("high", OC.winbar_parts(session)[2], "mode_id renders bare when the option is absent")
 
     session = fake_session()
     session.extensions = { config_options = { thought_level = { currentValue = "xhigh" } } }
-    h.eq("xhigh", OC.winbar_parts(session)[2], "the option's current value stands in for mode_id")
+    h.eq("xhigh", OC.winbar_parts(session)[2], "the option's current value is the thinking part")
 
+    -- The bridge does not push mode changes while idle, so a picker-driven
+    -- level change lands in the option's currentValue immediately while
+    -- mode_id stays stale until the next new/load: the option must win.
     session = fake_session()
     session.extensions = {
-      mode_id = "high",
+      mode_id = "adaptive",
       config_options = { thought_level = { currentValue = "xhigh" } },
     }
-    h.eq("high", OC.winbar_parts(session)[2], "mode_id wins when both are known")
+    h.eq("xhigh", OC.winbar_parts(session)[2], "the option wins when both are known")
   end)
 
   h.it("thinking: omitted when neither source is known", function()
