@@ -15,6 +15,7 @@
 --- `backgrounded`, so the renderer marks it as launched rather than done.
 
 local Winbar = require("emeth.ui.winbar")
+local Mode = require("emeth.integrations.mode")
 
 local M = {}
 
@@ -41,20 +42,11 @@ local MODE_INFO = {
 
 ---Render description for a given mode id. The generic integration consumes
 ---only `badge`, `tag`, and `tag_kind` — it knows nothing about the keys here.
+---The render shape is the shared helper's; claude-code knowledge is the table.
 ---@param mode_id string|nil
 ---@return { badge?: string, tag?: string, tag_kind?: string }|nil
 function M.format_mode(mode_id)
-  if not mode_id or mode_id == "" then
-    return nil
-  end
-  local info = MODE_INFO[mode_id]
-  if not info then
-    return { badge = "⚙ " .. mode_id, tag = mode_id, tag_kind = "hint" }
-  end
-  if info.normal then
-    return { badge = "⚙ " .. info.label } -- no bottom-bar tag for normal modes
-  end
-  return { badge = "⚙ " .. info.label, tag = info.label, tag_kind = info.kind }
+  return Mode.from_table(MODE_INFO, mode_id)
 end
 
 ---Shorten a claude model id for display by removing claude-family noise: the

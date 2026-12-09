@@ -43,6 +43,8 @@
 --- they get the same treatment and are recorded as launches too, so their own
 --- children resolve onto them.
 
+local Mode = require("emeth.integrations.mode")
+
 local M = {}
 
 ---Advertise `opencode/child-session-updates` so opencode reports each
@@ -298,21 +300,12 @@ local MODE_INFO = {
   worker = { label = "worker", kind = "hint" },
 }
 
----Opencode renders modes as plain ids.
+---Opencode renders modes as plain ids. The render shape is the shared
+---helper's; opencode knowledge is the table.
 ---@param mode_id string|nil
 ---@return { badge?: string, tag?: string, tag_kind?: string }|nil
 function M.format_mode(mode_id)
-  if not mode_id or mode_id == "" then
-    return nil
-  end
-  local info = MODE_INFO[mode_id]
-  if not info then
-    return { badge = "⚙ " .. mode_id, tag = mode_id, tag_kind = "hint" }
-  end
-  if info.normal then
-    return { badge = "⚙ " .. info.label } -- no bottom-bar tag for the default mode
-  end
-  return { badge = "⚙ " .. info.label, tag = info.label, tag_kind = info.kind }
+  return Mode.from_table(MODE_INFO, mode_id)
 end
 
 ---opencode reports models as `"<source>/<id>"`; the winbar already shows the
