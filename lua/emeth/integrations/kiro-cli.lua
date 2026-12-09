@@ -232,11 +232,17 @@ function M.setup(session, view)
       end)
     elseif kind == "summarization_started" then
       vim.schedule(function()
-        Winbar.set_state("compacting")
+        local integration = view.integration
+        if integration and integration.set_compacting then
+          integration.set_compacting(true)
+        end
       end)
     elseif kind == "summarization_completed" then
       vim.schedule(function()
-        Winbar.set_state("ready")
+        local integration = view.integration
+        if integration and integration.set_compacting then
+          integration.set_compacting(false)
+        end
         local summary = k.conversationSummary
         if type(summary) == "string" and summary ~= "" then
           view:notice(summary)
@@ -244,7 +250,10 @@ function M.setup(session, view)
       end)
     elseif kind == "summarization_failed" then
       vim.schedule(function()
-        Winbar.set_state("ready")
+        local integration = view.integration
+        if integration and integration.set_compacting then
+          integration.set_compacting(false)
+        end
         view:notice("Compaction failed" .. (k.error and (": " .. tostring(k.error)) or ""))
       end)
     elseif kind == "display_error" then

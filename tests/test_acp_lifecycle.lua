@@ -1932,4 +1932,84 @@ h.describe("acp integration: delete_session", function()
   end)
 end)
 
+-- Compaction is a provider-reported activity state: the machine owns it, providers
+-- report through `set_compacting`, and cancel/resync/lifecycle stay coherent with it.
+h.describe("acp integration: compaction state", function()
+  local function chunk(session, text)
+    session:_emit("update", { sessionUpdate = "agent_message_chunk", content = { type = "text", text = text } })
+  end
+
+  h.it("entering during generating records compacting; exiting restores generating", function()
+    local session, _, integration = make_setup()
+    chunk(session, "working")
+    flush()
+    local states, undo = spy_state()
+    integration.set_compacting(true)
+    integration.set_compacting(false)
+    undo()
+    h.eq({ "compacting", "generating" }, states)
+  end)
+
+  h.it("entering during idle restores ready on exit", function()
+    local _, _, integration = make_setup()
+    local states, undo = spy_state()
+    integration.set_compacting(true)
+    integration.set_compacting(false)
+    undo()
+    h.eq({ "compacting", "ready" }, states)
+  end)
+
+  h.it("Ctrl+C during compacting cancels; a late exit records nothing", function()
+    local session, _, integration = make_setup()
+    local cancelled = false
+    session.cancel = function()
+      cancelled = true
+    end
+    chunk(session, "working")
+    flush()
+    integration.set_compacting(true)
+    local states, undo = spy_state()
+    press("<C-c>")
+    flush()
+    integration.set_compacting(false) -- a late summarization_completed: winbar no-op
+    undo()
+    h.is_true(cancelled, "compaction must be cancellable, like generating")
+    h.eq({ "ready" }, states, "cancel projects to ready (the cancelled state); the late exit restores nothing")
+  end)
+
+  h.it("resync during compacting re-asserts compacting", function()
+    local _, _, integration = make_setup()
+    integration.set_compacting(true)
+    local states, undo = spy_state()
+    integration.resync_winbar()
+    undo()
+    h.eq({ "compacting" }, states)
+  end)
+
+  h.it("a new lifecycle during compacting supersedes; a late exit is a no-op", function()
+    local session, _, integration = make_setup()
+    chunk(session, "working")
+    flush()
+    integration.set_compacting(true)
+    session.connect = function() end -- never completes: activity stays "connecting"
+    local states, undo = spy_state()
+    integration.connect()
+    integration.set_compacting(false) -- a late event from the superseded phase
+    undo()
+    h.eq({ "connecting" }, states, "the lifecycle wins; the late exit must not restore")
+  end)
+
+  h.it("streaming during compacting does not flip the state (sticky)", function()
+    local session, _, integration = make_setup()
+    chunk(session, "working")
+    flush()
+    integration.set_compacting(true)
+    local states, undo = spy_state()
+    chunk(session, "streaming while compacting")
+    flush()
+    undo()
+    h.eq({}, states, "update transitions exclude compacting")
+  end)
+end)
+
 restore()

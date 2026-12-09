@@ -118,3 +118,89 @@ h.describe("kiro-cli session_store", function()
     h.is_nil(store.is_stale)
   end)
 end)
+
+-- ── Integration level: summarization_* kinds drive the winbar ────
+-- The first integration-level test in this file: a real integration wired to a
+-- kiro-cli session, with the summarization events emitted on the wire. The
+-- provider reports compaction through `view.integration.set_compacting`; the
+-- machine owns the winbar state.
+
+local H = require("tests.acp_harness")
+local Session = require("emeth.acp.session")
+local Acp = require("emeth.integrations.acp")
+local Winbar = H.winbar()
+
+-- The harness registers a "test" provider; add the one under test.
+require("emeth.acp").config.providers["kiro-cli"] = { command = "echo", args = {} }
+
+local restore_harness = H.install()
+
+h.describe("kiro-cli summarization events", function()
+  ---A ready kiro-cli session wired to a fresh mock view + integration.
+  local function make_kiro_setup()
+    local session = Session:new("kiro-cli")
+    session._state = "ready"
+    session.session_id = "sess-1"
+    local view = H.make_view()
+    local integration = Acp.setup_integration(view, session)
+    return session, view, integration
+  end
+
+  ---Record every Winbar.set_state call; returns the list and an undo.
+  local function spy_state()
+    local states = {}
+    local prev = Winbar.set_state
+    Winbar.set_state = function(s)
+      states[#states + 1] = s
+    end
+    return states, function()
+      Winbar.set_state = prev
+    end
+  end
+
+  ---Emit a `_meta.kiro.kind` session_info_update on the wire.
+  local function summarization(session, kind, extra)
+    local meta = { kind = kind }
+    for k, v in pairs(extra or {}) do
+      meta[k] = v
+    end
+    session:_emit("update", { sessionUpdate = "session_info_update", _meta = { kiro = meta } })
+  end
+
+  h.it("summarization_started reports compacting to the machine", function()
+    local session = make_kiro_setup()
+    local states, undo = spy_state()
+    summarization(session, "summarization_started")
+    H.flush()
+    undo()
+    h.eq({ "compacting" }, states)
+  end)
+
+  h.it("summarization_completed restores the previous state and posts the summary", function()
+    local session, view = make_kiro_setup()
+    local states, undo = spy_state()
+    summarization(session, "summarization_started")
+    H.flush()
+    summarization(session, "summarization_completed", { conversationSummary = "Context compressed." })
+    H.flush()
+    undo()
+    h.eq({ "compacting", "ready" }, states)
+    local last = view.messages[#view.messages]
+    h.is_true(last and last:text():find("Context compressed.", 1, true) ~= nil, "the summary notice posts")
+  end)
+
+  h.it("summarization_failed restores ready and posts the error notice", function()
+    local session, view = make_kiro_setup()
+    local states, undo = spy_state()
+    summarization(session, "summarization_started")
+    H.flush()
+    summarization(session, "summarization_failed", { error = "quota" })
+    H.flush()
+    undo()
+    h.eq({ "compacting", "ready" }, states)
+    local last = view.messages[#view.messages]
+    h.is_true(last and last:text():find("Compaction failed: quota", 1, true) ~= nil, last and last:text())
+  end)
+end)
+
+restore_harness()

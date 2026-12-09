@@ -196,7 +196,7 @@ function M.setup_integration(view, session)
   -- generating. `epoch` is the staleness token for async continuations:
   -- capture it when a phase starts, check it before acting; begin() bumps it,
   -- atomically invalidating everything previously in flight.
-  ---@type "idle"|"connecting"|"thinking"|"generating"|"cancelled"
+  ---@type "idle"|"connecting"|"thinking"|"generating"|"cancelled"|"compacting"
   local activity = "idle"
   -- The extension's optional `winbar_parts(session)` hook, captured once the
   -- extension module loads below (compose_left runs on every left-segment
@@ -236,8 +236,14 @@ function M.setup_integration(view, session)
   -- because a cancel invalidates the prompt's callback (epoch) without the
   -- request itself being answered yet. Zero means any streaming is unsolicited.
   local prompts_in_flight = 0
-  local WINBAR =
-    { idle = "ready", cancelled = "ready", connecting = "connecting", thinking = "thinking", generating = "generating" }
+  local WINBAR = {
+    idle = "ready",
+    cancelled = "ready",
+    connecting = "connecting",
+    thinking = "thinking",
+    generating = "generating",
+    compacting = "compacting",
+  }
 
   local function set_activity(a)
     activity = a
@@ -250,6 +256,29 @@ function M.setup_integration(view, session)
     epoch = epoch + 1
     set_activity(a)
     return epoch
+  end
+
+  ---Compaction is a phase the provider reports (kiro: summarization_*); the machine owns it so
+  ---resync/cancel/lifecycle transitions stay coherent. `compacting_from` remembers the activity
+  ---to restore when compaction ends. Entering does NOT bump `epoch`: compaction is not a new turn
+  ---phase, and an in-flight `session/prompt` callback must survive it.
+  local compacting_from ---@type string|nil
+
+  local function enter_compacting()
+    if activity == "compacting" then
+      return
+    end
+    compacting_from = activity
+    set_activity("compacting")
+  end
+
+  local function exit_compacting()
+    if activity ~= "compacting" then
+      return -- superseded (cancel / new lifecycle / disconnect): the winbar is already correct
+    end
+    local restore = compacting_from or "idle"
+    compacting_from = nil
+    set_activity(restore)
   end
 
   local function reset_state()
@@ -593,7 +622,7 @@ function M.setup_integration(view, session)
       return
     end
 
-    if activity ~= "generating" and activity ~= "thinking" then
+    if activity ~= "generating" and activity ~= "thinking" and activity ~= "compacting" then
       return -- idle or already cancelled: nothing in flight
     end
 
@@ -1005,6 +1034,17 @@ function M.setup_integration(view, session)
     ---@return boolean settled
     settle_turn = function()
       return settle_unsolicited_turn()
+    end,
+    ---Enter/leave the compaction phase — a provider-reported state (e.g. kiro's
+    ---summarization_* kinds). Entering remembers the current activity and restores it on
+    ---exit; a lifecycle transition or cancel supersedes it.
+    ---@param on boolean
+    set_compacting = function(on)
+      if on then
+        enter_compacting()
+      else
+        exit_compacting()
+      end
     end,
   }
 
