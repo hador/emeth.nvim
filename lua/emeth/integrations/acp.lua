@@ -95,6 +95,11 @@ function M.setup_integration(view, session)
   -- Hook for provider extensions to mutate session/update payloads in place
   -- before the integration consumes them. Registered via
   -- `integration.set_transform_update(fn)` from inside `ext.setup`.
+  -- Note: `parent_tool_call_id` also has a generic re-parenting writer in
+  -- `acp_updates.lua` (the `record.nest_tool_id` re-parent in the tool_call
+  -- handler — resumed-subagent work re-parented to the call that triggered the
+  -- run), which runs AFTER this seam. The seam is not the only writer of that
+  -- field.
   ---@type fun(update: table)|nil
   local transform_update_fn = nil
   -- Hook for provider extensions to enrich parsed elicitation fields (fold a
@@ -1362,6 +1367,15 @@ function M.setup_integration(view, session)
     view:notice(("%s  Session: %s"):format(what, session.session_id or "?"))
   end
 
+  -- The integration table. Extension-facing (README §'Calls and events available
+  -- to extensions'): session_id, is_busy, resync_winbar, set_steer_state,
+  -- settle_turn, set_compacting, and the per-session hook setters
+  -- (set_transform_update, set_transform_elicitation, set_steering). Everything
+  -- else here is INTERNAL — called by emeth core (init.lua orchestration), not
+  -- by extensions; reaching for it from an extension bypasses that orchestration
+  -- (resume retry/forget, close teardown, open provider resolution) and is not
+  -- supported. If core needs a new capability from an extension, add it here
+  -- explicitly (see delete_session) rather than exposing raw session state.
   local integration = {
     ---The id of the session the transcript belongs to, if any.
     ---@return string|nil

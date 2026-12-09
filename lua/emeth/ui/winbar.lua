@@ -356,8 +356,12 @@ function M.detach()
   session_title = ""
 end
 
---- An integration-provided identifier for the current session (title or short id). Rendered as part of
---- the winbar's left segment by providers that compose with it, so you can tell which session you're in.
+--- An integration-provided identifier for the current session (title or short id). One of the two
+--- left-segment composition inputs (with the provider's `winbar_parts`): compose_left renders it
+--- between the extension parts and the model. Stores the value only — call
+--- `view.integration.resync_winbar()` to recompose right away. Extension-facing public API: no
+--- bundled provider sets it today BY DESIGN — emeth deliberately does not display session
+--- identity in the winbar; the slot exists for out-of-tree extensions.
 ---@param text string|nil  pass nil/"" to clear
 function M.set_session_title(text)
   session_title = text or ""
