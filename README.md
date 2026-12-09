@@ -463,6 +463,17 @@ local Winbar = require("emeth.ui.winbar")
 
 local M = {}
 
+-- What the notification handler below feeds to the winbar_parts hook.
+local current_model = nil
+
+---Extra left-segment parts: bare strings between the provider name and the
+---session title. The integration recomposes the left segment from this on
+---every refresh, so contributions here survive — a direct Winbar.set_left
+---write would be overwritten by the next recompose.
+function M.winbar_parts(session)
+  return { current_model }
+end
+
 ---@param session acp.Session
 ---@param view chat_ui.ChatView
 ---@return fun() cleanup  -- called on disconnect
@@ -474,7 +485,14 @@ function M.setup(session, view)
       end)
     elseif method == "my_provider/model_switched" then
       vim.schedule(function()
-        Winbar.set_left(Winbar.fmt.plain("my-provider · " .. params.model))
+        current_model = params.model
+        -- Recompose the left segment now instead of waiting for the next
+        -- refresh. resync_winbar lives on the real integration table (which
+        -- exists only once setup has returned), hence the guard.
+        local integration = view.integration
+        if integration and integration.resync_winbar then
+          integration.resync_winbar()
+        end
       end)
     end
   end
@@ -720,18 +738,18 @@ of duplicating it.
 
 ### Winbar API
 
-The winbar has two fungible segments (left and right) flanking a centered title. Providers decide what goes in each segment — the winbar only owns layout, padding, and graceful degradation when the sidebar is narrow.
+The winbar has two fungible segments (left and right) flanking a centered title. The winbar owns layout, padding, and graceful degradation when the sidebar is narrow. The **left segment is composed by the integration** — `provider · extension parts · session title · model` — and recomposed on every refresh (a model update, a lifecycle transition, a resync, or opening the sidebar mid-turn). Contribute to it through the composition hooks: a provider extension's [`winbar_parts`](#provider-hooks-reference) and `Winbar.set_session_title` for the identity slot. A direct `Winbar.set_left` write survives only until the next recompose. The **right segment** has no composition owner — set it directly, though an agent that reports usage overwrites it on its next usage update.
 
 #### Segments
 
 | Function | Description |
 |----------|-------------|
-| `Winbar.set_left(raw, plain?)` | Set the left segment (raw winbar string, may contain `%#Hl#` escapes) |
-| `Winbar.set_right(raw, plain?)` | Set the right segment |
+| `Winbar.set_left(raw, plain?)` | Low-level: set the left segment (raw winbar string, may contain `%#Hl#` escapes). The integration owns the segment and recomposes it on every refresh — prefer the composition hooks ([`winbar_parts`](#provider-hooks-reference), `set_session_title`); a direct write is overwritten by the next recompose |
+| `Winbar.set_right(raw, plain?)` | Set the right segment (raw winbar string). No composition owner, but an agent that reports usage overwrites it on its next usage update |
 | `Winbar.set_state(s)` | Set input separator status: `"connecting"`, `"thinking"`, `"ready"`, `"generating"`, `"compacting"` |
 | `Winbar.set_context(pct)` | Convenience: set right segment to a gradient-colored percentage (0–100) |
 | `Winbar.clear_context()` | Convenience: clear the right segment and the `ctx` badge. The integration calls it at session boundaries (new/load) so a stale context % never survives into the next session; a provider re-fills it on its next usage update |
-| `Winbar.set_session_title(text)` | Session identifier (title or short id) composed into the left segment; `nil` clears |
+| `Winbar.set_session_title(text)` | Session identifier (title or short id) — one of the two left-segment composition inputs (with `winbar_parts`); `nil` clears. Stores the value only; call `view.integration.resync_winbar()` to recompose right away |
 
 #### Badges
 
@@ -775,11 +793,30 @@ Neither side is privileged — both shrink by the same ratio when space is tight
 
 #### Example: rich left segment
 
+The left segment is composed by the integration, so a provider contributes to
+it through hooks rather than a direct `Winbar.set_left` — a direct write would
+be overwritten by the next recompose:
+
 ```lua
-Winbar.set_left(Winbar.fmt.plain("gemini-cli · ")
-  .. Winbar.fmt.badge("gemini-2.5-pro", "DiagnosticInfo"))
+-- lua/emeth/integrations/gemini-cli.lua: extra bare parts between the
+-- provider name and the session title. Consulted on every refresh, so keep it
+-- side-effect-free and cheap. (The model itself already rides the composition
+-- via session.extensions.model_id — don't repeat it here.)
+function M.winbar_parts(session)
+  return { session.extensions and session.extensions.mode_id }
+end
+
+-- The identity slot: stores the value only, so recompose to show it right away
+-- (view.integration.resync_winbar() — see Calls and events available to
+-- extensions).
+Winbar.set_session_title("planning the rollout")
+-- Composed result: gemini-cli · plan · planning the rollout  ── ✦ אמת ──
+```
+
+The right segment has no composition owner — set it directly:
+
+```lua
 Winbar.set_right(Winbar.fmt.gradient(72))
--- Result: gemini-cli · gemini-2.5-pro  ── ✦ אמת ──  72%
 ```
 
 ### Session extensions
