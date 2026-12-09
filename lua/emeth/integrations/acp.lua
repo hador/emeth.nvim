@@ -449,14 +449,14 @@ function M.setup_integration(view, session)
     local slow_ms = require("emeth").config.slow_connect_ms or 0
     if slow_ms > 0 then
       vim.defer_fn(function()
-        if epoch == token then
-          view:add_message(
-            Message:new(
-              "system",
-              "⏳ Taking longer than usual. The agent's launcher may be running updates — press <C-c> to abort and retry."
-            )
-          )
-        end
+        view:notice(
+          "⏳ Taking longer than usual. The agent's launcher may be running updates — press <C-c> to abort and retry.",
+          {
+            check = function()
+              return epoch == token
+            end,
+          }
+        )
       end, slow_ms)
     end
     action(function(err)
@@ -477,7 +477,7 @@ function M.setup_integration(view, session)
         Winbar.clear_mode_tag()
         view:invalidate()
         if err then
-          view:add_message(Message:new("system", "Error: " .. util.fmt_err(err)))
+          view:notice("Error: " .. util.fmt_err(err))
         else
           if opts.touch and session.session_id then
             Sessions.touch(session.session_id)
@@ -712,7 +712,7 @@ function M.setup_integration(view, session)
           set_activity("idle")
         end
         if err then
-          view:add_message(Message:new("system", "Error: " .. util.fmt_err(err)))
+          view:notice("Error: " .. util.fmt_err(err))
         end
         view:invalidate()
       end)
@@ -753,7 +753,7 @@ function M.setup_integration(view, session)
       strat.steer(prompt, text, function(outcome, err, info)
         vim.schedule(function()
           if err then
-            view:add_message(Message:new("system", "Error: " .. util.fmt_err(err)))
+            view:notice("Error: " .. util.fmt_err(err))
             return
           end
           -- The turn finished between our check and the request landing. The
@@ -844,13 +844,10 @@ function M.setup_integration(view, session)
   session:on("exit", function(code, signal)
     vim.schedule(function()
       set_activity("idle")
-      view:add_message(
-        Message:new(
-          "system",
-          ("⚠ The agent process exited (code %s, signal %s). Resume the session to reconnect."):format(
-            tostring(code),
-            tostring(signal)
-          )
+      view:notice(
+        ("⚠ The agent process exited (code %s, signal %s). Resume the session to reconnect."):format(
+          tostring(code),
+          tostring(signal)
         )
       )
     end)
@@ -942,7 +939,7 @@ function M.setup_integration(view, session)
     run = function(m)
       session:cancel(m.metadata.subagent_session_id)
       local title = m.metadata.tool_call and m.metadata.tool_call.title
-      view:add_message(Message:new("system", "⏹ Cancelled subagent" .. (title and (": " .. title) or "")))
+      view:notice("⏹ Cancelled subagent" .. (title and (": " .. title) or ""))
     end,
   })
 
@@ -1202,7 +1199,7 @@ function M.setup_integration(view, session)
     local function on_set(result, err)
       vim.schedule(function()
         if err then
-          view:add_message(Message:new("system", "Failed to set " .. config_id .. ": " .. util.fmt_err(err)))
+          view:notice("Failed to set " .. config_id .. ": " .. util.fmt_err(err))
         elseif result and result.configOptions then
           reconcile_config_options(result.configOptions)
         end
@@ -1317,9 +1314,7 @@ function M.setup_integration(view, session)
   ---there was no way to tell which session the transcript in front of you was.
   ---@param what string
   local function announce_session(what)
-    vim.schedule(function()
-      view:add_message(Message:new("system", ("%s  Session: %s"):format(what, session.session_id or "?")))
-    end)
+    view:notice(("%s  Session: %s"):format(what, session.session_id or "?"))
   end
 
   local integration = {
