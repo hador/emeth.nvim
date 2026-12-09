@@ -47,6 +47,7 @@ h.describe("acp integration: abort stuck connect", function()
 
     -- <C-c> is bound to do_cancel; pressing it should abort the connect.
     h.is_true(press("<C-c>"), "C-c keymap should be bound")
+    flush() -- the abort notice is deferred (view:notice); drain before asserting it
     h.is_true(disconnected, "session should be torn down on abort")
     local last = view.messages[#view.messages]
     h.is_true(last:text():find("aborted", 1, true) ~= nil, "should report the abort to the user")
@@ -88,6 +89,7 @@ h.describe("acp integration: cancel during auto-resumed streaming", function()
     session:_emit("update", { sessionUpdate = "agent_message_chunk", content = { type = "text", text = "resumed" } })
 
     h.is_true(press("<C-c>"), "C-c keymap should be bound")
+    flush() -- the cancel notice is deferred (view:notice); drain before asserting it
     h.is_true(cancelled, "session:cancel() must fire when activity is generating")
     local last = view.messages[#view.messages]
     h.is_true(last:text():find("cancelled", 1, true) ~= nil, "should report the cancel")

@@ -583,7 +583,7 @@ function M.setup_integration(view, session)
       -- and clear the module-level integration so the next :Emeth reconnects
       -- fresh instead of focusing a dead session.
       begin("idle")
-      view:add_message(Message:new("system", "⏹ Connection aborted. Retry with :Emeth (or :EmethNew)."))
+      view:notice("⏹ Connection aborted. Retry with :Emeth (or :EmethNew).")
       if view.integration and view.integration.disconnect then
         view.integration.disconnect()
       else
@@ -610,7 +610,7 @@ function M.setup_integration(view, session)
         end
       end
     end
-    view:add_message(Message:new("system", "⏹ Prompt cancelled"))
+    view:notice("⏹ Prompt cancelled")
   end
   for _, b in ipairs({ view.result_buf, view.input_buf }) do
     vim.api.nvim_buf_set_keymap(b, "n", "<C-c>", "", { noremap = true, silent = true, callback = do_cancel })
