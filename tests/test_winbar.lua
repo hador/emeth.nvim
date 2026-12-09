@@ -138,6 +138,66 @@ h.describe("Winbar render tiers", function()
   end)
 end)
 
+-- T5/F8-code: the left segment has a composition owner — the integration's
+-- compose_left — and recomposes on every refresh, so a direct set_left write
+-- survives only until then. set_left warns once per attach cycle about such
+-- foreign writes; `opts.internal` marks the integration's own writes. These
+-- cases never pass `internal` except where the guard itself is under test, so
+-- the pre-existing set_left sites above stay on the silent path.
+h.describe("Winbar.set_left ownership guard", function()
+  ---Record vim.notify calls made while running fn; returns the recorded calls.
+  ---@param fn fun()
+  ---@return {msg: string, level: integer}[] calls
+  local function spy_notify(fn)
+    local calls = {}
+    local orig = vim.notify
+    vim.notify = function(msg, level)
+      calls[#calls + 1] = { msg = msg, level = level }
+    end
+    local ok, err = pcall(fn)
+    vim.notify = orig
+    assert(ok, err)
+    return calls
+  end
+
+  h.it("foreign write after an internal write warns exactly once per cycle", function()
+    Winbar.detach() -- start with clean ownership state
+    local calls = spy_notify(function()
+      Winbar.set_left(Winbar.fmt.plain("claude · main"), nil, { internal = true })
+      Winbar.set_left(Winbar.fmt.plain("foreign"))
+      Winbar.set_left(Winbar.fmt.plain("foreign again"))
+    end)
+    h.eq(1, #calls, "expected exactly one warning, got: " .. vim.inspect(calls))
+    h.is_true(calls[1].msg:find("Winbar.set_left", 1, true) ~= nil, "the warning names set_left")
+    h.eq(vim.log.levels.WARN, calls[1].level)
+    Winbar.detach()
+  end)
+
+  h.it("foreign writes are silent when the segment was never composed", function()
+    Winbar.detach()
+    local calls = spy_notify(function()
+      Winbar.set_left(Winbar.fmt.plain("a"))
+      Winbar.set_left(Winbar.fmt.plain("b"))
+    end)
+    h.eq(0, #calls, "no warning expected when never owned, got: " .. vim.inspect(calls))
+    Winbar.detach()
+  end)
+
+  h.it("detach resets the flags: the next attach cycle warns again", function()
+    Winbar.detach()
+    local calls = spy_notify(function()
+      Winbar.set_left(Winbar.fmt.plain("provider"), nil, { internal = true })
+      Winbar.set_left(Winbar.fmt.plain("foreign")) -- cycle 1: warns
+      Winbar.detach() -- ownership + warning flags reset
+      Winbar.set_left(Winbar.fmt.plain("foreign")) -- not owned anymore: silent
+      Winbar.set_left(Winbar.fmt.plain("provider"), nil, { internal = true }) -- re-own
+      Winbar.set_left(Winbar.fmt.plain("foreign")) -- cycle 2: warns once more
+    end)
+    h.eq(2, #calls, "one warning per attach cycle, got: " .. vim.inspect(calls))
+    Winbar.detach()
+  end)
+end)
+
 h.describe("Winbar badges", function()
   h.it("set_badge and get_badges roundtrip", function()
     Winbar.detach() -- start with clean state

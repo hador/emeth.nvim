@@ -39,6 +39,8 @@ local M = {}
 ---@param session acp.Session
 ---@return table
 function M.setup_integration(view, session)
+  local INTERNAL_LEFT = { internal = true } -- marks the integration's own left-segment writes
+
   -- Per-turn streaming state: which message each streaming update kind is
   -- currently appending to, and the tool-call-id -> message-uuid map.
   ---@class acp.StreamState
@@ -469,7 +471,8 @@ function M.setup_integration(view, session)
     local sidebar = emeth.get_sidebar()
     if sidebar and sidebar.result_win then
       Winbar.attach(sidebar.result_win, sidebar.input_win)
-      Winbar.set_left(compose_left())
+      local raw, plain = compose_left()
+      Winbar.set_left(raw, plain, INTERNAL_LEFT)
     end
     local token = begin("connecting")
     -- Nudge if the handshake is still in flight after a while (e.g. a
@@ -1192,10 +1195,12 @@ function M.setup_integration(view, session)
     end
     if shown then
       Winbar.set_badge("model", shown)
-      Winbar.set_left(compose_left(shown))
+      local raw, plain = compose_left(shown)
+      Winbar.set_left(raw, plain, INTERNAL_LEFT)
     else
       Winbar.clear_badge("model")
-      Winbar.set_left(compose_left())
+      local raw, plain = compose_left()
+      Winbar.set_left(raw, plain, INTERNAL_LEFT)
     end
   end
 
@@ -1531,7 +1536,8 @@ function M.setup_integration(view, session)
     ---Re-assert what the winbar caches. It is only written on transitions, so one
     ---that missed a change would otherwise stay wrong for the rest of the turn.
     resync_winbar = function()
-      Winbar.set_left(compose_left())
+      local raw, plain = compose_left()
+      Winbar.set_left(raw, plain, INTERNAL_LEFT)
       set_activity(activity)
     end,
 

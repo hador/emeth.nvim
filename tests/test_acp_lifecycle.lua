@@ -1891,6 +1891,47 @@ h.describe("acp integration: winbar left composition with ext.winbar_parts", fun
     h.is_nil(require("emeth.integrations.claude-code").winbar_parts)
     h.is_nil(require("emeth.integrations.kiro-cli").winbar_parts)
   end)
+
+  -- T5/F8-code: the integration's own left-segment writes carry the internal
+  -- marker. The lifecycle attach site (with_lifecycle) only writes when a
+  -- sidebar window exists, so stub get_sidebar to make it fire; `attach` is a
+  -- harness stub, so the window handle stays inert. The success fixup also
+  -- renders the model afterwards, so every recorded write must be marked.
+  h.it("left-segment writes during the lifecycle carry the internal marker", function()
+    local seen = {}
+    local prev_left = Winbar.set_left
+    Winbar.set_left = function(_raw, _plain, opts)
+      seen[#seen + 1] = opts
+    end
+    local emeth = require("emeth")
+    local prev_sidebar = emeth.get_sidebar
+    emeth.get_sidebar = function()
+      return { result_win = 12345, input_win = nil }
+    end
+
+    local session = Session:new("test")
+    session._state = "ready"
+    session.session_id = "sess-1"
+    session.extensions = {}
+    session.close = function() end
+    session.new_session = function(_, _opts, cb)
+      session.session_id, session._state = "new-sess", "ready"
+      cb(nil)
+    end
+    local view = make_view()
+    local integration = Acp.setup_integration(view, session)
+    integration.new_session()
+    flush()
+
+    -- Restore before asserting so a failure cannot leak the stubs.
+    emeth.get_sidebar = prev_sidebar
+    Winbar.set_left = prev_left
+
+    h.is_true(#seen >= 1, "the lifecycle wrote the left segment at least once")
+    for i, opts in ipairs(seen) do
+      h.is_true(opts ~= nil and opts.internal == true, "left-segment write #" .. i .. " carries the internal marker")
+    end
+  end)
 end)
 
 -- T30/F1: the integration table now carries an explicit `delete_session` (the

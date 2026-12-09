@@ -34,6 +34,9 @@ local badges = {} ---@type table<string, string>
 local mode_tag = nil ---@type {text: string, kind?: string}|nil
 local session_title = "" ---@type string  identity of the session shown on the left, if any
 
+local left_owned = false -- the integration has composed the segment at least once
+local left_foreign_warned = false -- one warning per attach cycle
+
 -- ── Color helpers ──────────────────────────────────────────────
 local FALLBACK_BG = "#1e222a"
 local FALLBACK_MUTED = "#5c6370"
@@ -345,6 +348,8 @@ function M.detach()
   left_plain = ""
   right_raw = ""
   right_plain = ""
+  left_owned = false
+  left_foreign_warned = false
   badges = {}
   mode_tag = nil
   state = "ready"
@@ -380,16 +385,34 @@ function M.clear_mode_tag()
   render()
 end
 
---- Set the left segment. Accepts a raw winbar string (may contain %#Hl# escapes).
+--- Set the left segment. LOW-LEVEL: the integration composes this segment
+--- (compose_left) and recomposes it on every refresh — a direct write survives
+--- only until the next recompose. Providers contribute via the `winbar_parts`
+--- hook and `Winbar.set_session_title` (README §Winbar API). `opts.internal`
+--- marks the integration's own composition writes; a foreign write while the
+--- segment is owned warns once (per attach cycle). The marker is forgeable by
+--- design: it catches accidents, it is not a security boundary.
 ---@param raw string
----@param plain? string plain-text version for width measurement (auto-stripped if omitted)
-function M.set_left(raw, plain)
+---@param plain? string
+---@param opts? { internal?: boolean }
+function M.set_left(raw, plain, opts)
+  if opts and opts.internal then
+    left_owned = true
+  elseif left_owned and not left_foreign_warned then
+    left_foreign_warned = true
+    vim.notify(
+      "[emeth] Winbar.set_left: the integration composes the left segment; a direct write is "
+        .. "overwritten by the next recompose. Use the winbar_parts hook / Winbar.set_session_title.",
+      vim.log.levels.WARN
+    )
+  end
   left_raw = raw
   left_plain = plain or strip_hl(raw)
   render()
 end
 
 --- Set the right segment. Accepts a raw winbar string (may contain %#Hl# escapes).
+--- No ownership guard (unlike set_left): no composition owner; writers are set_context + usage_update.
 ---@param raw string
 ---@param plain? string plain-text version for width measurement (auto-stripped if omitted)
 function M.set_right(raw, plain)
