@@ -1466,6 +1466,21 @@ function M.setup_integration(view, session)
 
     cancel = do_cancel,
 
+    ---Delete a session's persisted history agent-side (destructive — unlike
+    ---`close` it does not come back). A pure forward to `Session:delete`,
+    ---which no-ops without a live client and surfaces any error (including a
+    ---missing capability) through the callback; reporting and the active-session
+    ---refusal belong to the caller, which knows which entry the user picked.
+    ---This explicit method exists so callers reach the delete through the
+    ---integration surface instead of the raw session object the table
+    ---deliberately never exposed (T30/F1: the old `.session` reach read a
+    ---field that doesn't exist, silently killing both delete branches).
+    ---@param session_id string
+    ---@param cb? fun(err: acp.ACPError|nil)
+    delete_session = function(session_id, cb)
+      session:delete(session_id, cb)
+    end,
+
     ---Re-assert what the winbar caches. It is only written on transitions, so one
     ---that missed a change would otherwise stay wrong for the rest of the turn.
     resync_winbar = function()

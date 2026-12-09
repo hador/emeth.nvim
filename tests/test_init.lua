@@ -208,3 +208,75 @@ h.describe("resume retry via agent_session_id", function()
   -- resume opened a real sidebar; close it so later files in the suite start clean.
   emeth.close()
 end)
+
+-- T30/F1: the history picker's `D` (destroy) used to guard and delete through a
+-- raw `session` field the integration table never exposed, so in production both
+-- branches were dead: the active session was deletable and `D` behaved like `d`
+-- (forget-only). The guard now reads `integration.session_id()` and the
+-- agent-side delete rides the integration's `delete_session` (whose forwarding
+-- to `Session:delete` is covered in test_acp_lifecycle.lua).
+h.describe("destroy_session (history picker `D`)", function()
+  local Sessions = require("emeth.sessions")
+
+  ---Install a stub integration carrying the surface destroy_session reads, and
+  ---return a recorder for the agent-side delete.
+  ---@param active_id string|nil  what `session_id()` reports as the live session
+  ---@param provider string
+  local function stub_integration(active_id, provider)
+    local rec = { delete_ids = {} }
+    emeth._set_integration({
+      session_id = function()
+        return active_id
+      end,
+      delete_session = function(session_id, cb)
+        rec.delete_ids[#rec.delete_ids + 1] = session_id
+        rec.delete_cb = cb
+      end,
+      disconnect = function() end,
+    }, provider)
+    return rec
+  end
+
+  h.it("refuses the active session, with a reason, and keeps its index entry", function()
+    local rec = stub_integration("sess-live", "test")
+    Sessions.save({ session_id = "sess-live", provider = "test", cwd = vim.fn.getcwd() })
+    local ok, reason = emeth.destroy_session({ session_id = "sess-live", provider = "test" })
+    h.eq(false, ok, "the active session is refused")
+    h.eq("cannot delete the active session", reason)
+    h.eq(0, #rec.delete_ids, "nothing is sent to the agent")
+    h.is_true(Sessions.get("sess-live") ~= nil, "the index entry stays")
+    emeth._set_integration(nil, nil)
+  end)
+
+  h.it("deletes a non-active session agent-side when the provider matches", function()
+    local rec = stub_integration("sess-live", "test")
+    Sessions.save({ session_id = "sess-other", provider = "test", cwd = vim.fn.getcwd() })
+    local ok, reason = emeth.destroy_session({ session_id = "sess-other", provider = "test" })
+    h.is_true(ok, "the delete goes through")
+    h.is_nil(reason)
+    h.is_nil(Sessions.get("sess-other"), "the index entry is removed")
+    h.eq(1, #rec.delete_ids, "the agent-side delete fires exactly once")
+    h.eq("sess-other", rec.delete_ids[1], "it targets the destroyed session, not the live one")
+    rec.delete_cb(nil) -- success answers silently
+    h.is_true(Sessions.get("sess-live") ~= nil, "the live session is untouched")
+    emeth._set_integration(nil, nil)
+  end)
+
+  h.it("stays index-only when the provider differs or nothing is connected", function()
+    -- Mismatched provider: no agent-side delete — driving one agent's history
+    -- through another agent's live client is never what the keystroke meant.
+    local rec = stub_integration("sess-live", "test")
+    Sessions.save({ session_id = "sess-foreign", provider = "other-agent", cwd = vim.fn.getcwd() })
+    local ok = emeth.destroy_session({ session_id = "sess-foreign", provider = "other-agent" })
+    h.is_true(ok)
+    h.eq(0, #rec.delete_ids, "no agent-side delete across providers")
+    h.is_nil(Sessions.get("sess-foreign"), "the index entry still goes")
+    emeth._set_integration(nil, nil)
+
+    -- No integration at all: forget-only is all that is left.
+    Sessions.save({ session_id = "sess-lonely", provider = "test", cwd = vim.fn.getcwd() })
+    local ok2 = emeth.destroy_session({ session_id = "sess-lonely", provider = "test" })
+    h.is_true(ok2)
+    h.is_nil(Sessions.get("sess-lonely"))
+  end)
+end)

@@ -503,15 +503,20 @@ end
 ---@param entry table
 ---@return boolean ok, string? reason
 function M.destroy_session(entry)
-  local live = M._integration and M._integration.session
-  if live and live.session_id == entry.session_id then
+  -- The active-session guard reads the integration's documented `session_id()`
+  -- surface — the id is all the guard needs. It deliberately does not reach for
+  -- the session object: the integration table never exposed one (T30/F1 — the
+  -- old `.session` read was always nil, so neither branch below ever fired).
+  local integration = M._integration
+  local active_id = integration and integration.session_id and integration.session_id()
+  if active_id and active_id == entry.session_id then
     return false, "cannot delete the active session"
   end
   require("emeth.sessions").remove(entry.session_id)
   -- Best-effort agent-side delete: only when the connected provider matches, and
   -- only reported on failure. The index removal above stands regardless.
-  if live and M._provider == entry.provider then
-    live:delete(entry.session_id, function(err)
+  if integration and integration.delete_session and M._provider == entry.provider then
+    integration.delete_session(entry.session_id, function(err)
       if err then
         vim.schedule(function()
           vim.notify("[emeth] agent-side delete failed: " .. require("emeth.util").fmt_err(err), vim.log.levels.WARN)

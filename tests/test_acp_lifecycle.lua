@@ -1891,4 +1891,43 @@ h.describe("acp integration: winbar left composition with ext.winbar_parts", fun
   end)
 end)
 
+-- T30/F1: the integration table now carries an explicit `delete_session` (the
+-- history picker's `D` used to reach for a raw `session` field it never
+-- exposed, killing the agent-side delete). These cover this table's half of the
+-- contract — the forwarding and Session:delete's live-client guard; the refusal
+-- and provider matching live in test_init.lua.
+h.describe("acp integration: delete_session", function()
+  h.it("forwards the requested id to the client and surfaces its error", function()
+    local session, _, integration = make_setup()
+    local deleted
+    session.client.state = "connected"
+    -- The client callback is (result, err): the error rides the second slot.
+    session.client.delete_session = function(_, sid, cb)
+      deleted = sid
+      cb(nil, { code = -32601, message = "Method not found" })
+    end
+    local answered = "unset"
+    integration.delete_session("sess-other", function(err)
+      answered = err
+    end)
+    h.eq("sess-other", deleted, "the requested id goes out, not the live session's")
+    h.eq(-32601, answered.code, "the agent's error reaches the caller")
+  end)
+
+  h.it("no-ops without a live client, answering nil like close does", function()
+    local session, _, integration = make_setup()
+    -- The harness client starts "disconnected".
+    local called = false
+    session.client.delete_session = function()
+      called = true
+    end
+    local answered = "unset"
+    integration.delete_session("sess-other", function(err)
+      answered = err
+    end)
+    h.eq(false, called, "nothing is sent over a dead client")
+    h.is_nil(answered, "a disconnected client answers nil")
+  end)
+end)
+
 restore()
