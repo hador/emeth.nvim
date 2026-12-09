@@ -561,6 +561,101 @@ h.describe("openclaw tool-call title transform", function()
   end)
 end)
 
+-- ── The subagent attribution lift ────────────────────────────
+-- Child subagent tool calls arrive tagged with
+-- `_meta.openclaw.parentToolCallId` -- the spawning tool's id. The transform
+-- lifts it onto the generic `parent_tool_call_id` the dispatcher nests on
+-- (mirroring the claudeCode seam), so the child call folds under the
+-- subagent card instead of burying the main transcript. The child-key fields
+-- (`childSessionKey`, `spawnedBy`) are not consumed here -- nesting keys off
+-- the parent id alone.
+
+h.describe("openclaw subagent attribution lift", function()
+  local transform = OC._transform_update
+
+  h.it("lifts parentToolCallId onto parent_tool_call_id", function()
+    local u = {
+      sessionUpdate = "tool_call",
+      toolCallId = "t1",
+      title = "exec: command: echo hi",
+      kind = "execute",
+      _meta = {
+        openclaw = {
+          parentToolCallId = "call_parent",
+          childSessionKey = "agent:worker:child-1",
+          spawnedBy = "call_parent",
+        },
+      },
+    }
+    transform(u)
+    h.eq("call_parent", u.parent_tool_call_id, "the meta lifts onto the generic field")
+    h.eq("exec", u.title, "the title transform still runs")
+  end)
+
+  h.it("lifts on tool_call_update too", function()
+    local u = {
+      sessionUpdate = "tool_call_update",
+      toolCallId = "t1",
+      status = "completed",
+      _meta = { openclaw = { parentToolCallId = "call_parent" } },
+    }
+    transform(u)
+    h.eq("call_parent", u.parent_tool_call_id)
+    h.eq("completed", u.status)
+  end)
+
+  h.it("leaves updates without the meta untouched", function()
+    local u = { sessionUpdate = "tool_call", toolCallId = "t1", title = "exec: command: ls" }
+    transform(u)
+    h.is_nil(u.parent_tool_call_id, "no meta: no lift")
+
+    local other = { sessionUpdate = "tool_call", title = "Read x.lua", _meta = { claudeCode = { toolName = "Read" } } }
+    transform(other)
+    h.is_nil(other.parent_tool_call_id, "a foreign _meta namespace does not lift")
+  end)
+
+  h.it("ignores malformed meta without raising", function()
+    local cases = {
+      { _meta = "not a table" },
+      { _meta = { openclaw = "not a table" } },
+      { _meta = { openclaw = {} } },
+      { _meta = { openclaw = { parentToolCallId = "" } } },
+      { _meta = { openclaw = { parentToolCallId = 42 } } },
+    }
+    for _, extra in ipairs(cases) do
+      local u = { sessionUpdate = "tool_call", toolCallId = "t1", title = "exec" }
+      for k, v in pairs(extra) do
+        u[k] = v
+      end
+      transform(u)
+      h.is_nil(u.parent_tool_call_id, "no lift for malformed meta")
+      h.eq("exec", u.title, "the title still passes through")
+    end
+  end)
+
+  h.it("never touches other update kinds", function()
+    local u = {
+      sessionUpdate = "agent_message_chunk",
+      content = { type = "text", text = "hi" },
+      _meta = { openclaw = { parentToolCallId = "call_parent" } },
+    }
+    transform(u)
+    h.is_nil(u.parent_tool_call_id, "the lift is tool-card-only")
+  end)
+
+  h.it("is idempotent", function()
+    local u = {
+      sessionUpdate = "tool_call",
+      title = "exec: command: ls",
+      _meta = { openclaw = { parentToolCallId = "call_parent" } },
+    }
+    transform(u)
+    transform(u)
+    h.eq("call_parent", u.parent_tool_call_id)
+    h.eq("exec", u.title)
+  end)
+end)
+
 -- ── The winbar_parts hook ──────────────────────────────────────
 -- Left-segment part derivation (design D4): the agent from four sources in a
 -- fixed order, the thinking level from the thought_level option with a

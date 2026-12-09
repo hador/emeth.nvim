@@ -180,7 +180,7 @@ function M.winbar_parts(session)
   return parts
 end
 
--- ── Tool-call title transform ────────────────────────────────────
+-- ── Tool-call title transform + subagent attribution lift ───────
 -- The bridge's `formatToolTitle` fills `tool_call.title` with an argument
 -- dump -- `<tool>: <key>: <value>, ...`, every value truncated to 100
 -- characters with a literal `...` -- and never re-sends a title on
@@ -200,6 +200,13 @@ end
 -- The transform seam runs on every update the integration consumes --
 -- replayed history included -- before handler dispatch, so auto-expand
 -- rules (openclaw defines none today) would see the normalized title too.
+--
+-- The second lift: a child subagent's tool calls arrive tagged
+-- `_meta.openclaw.parentToolCallId` -- the `toolCallId` of the tool call that
+-- spawned it. Lifted onto the generic `parent_tool_call_id` the dispatcher
+-- nests on (namespace-agnostic there), mirroring the claudeCode seam in
+-- claude-code.lua. Malformed meta is ignored -- the call then stays top
+-- level, never hidden under nothing.
 ---@param update table
 local function transform_update(update)
   if type(update) ~= "table" then
@@ -211,6 +218,13 @@ local function transform_update(update)
   -- through the merge path (a title overwrites the item's name there).
   if session_update ~= "tool_call" and session_update ~= "tool_call_update" then
     return
+  end
+  local meta = type(update._meta) == "table" and update._meta.openclaw or nil
+  if type(meta) == "table" then
+    local parent_tool_call_id = meta.parentToolCallId
+    if type(parent_tool_call_id) == "string" and parent_tool_call_id ~= "" then
+      update.parent_tool_call_id = parent_tool_call_id
+    end
   end
   local title = update.title
   if type(title) ~= "string" or title == "" then

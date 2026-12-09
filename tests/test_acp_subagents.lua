@@ -546,4 +546,78 @@ h.describe("acp integration: nested subagents", function()
   end)
 end)
 
+-- Child subagent tool calls arrive tagged with
+-- `_meta.openclaw.parentToolCallId`; the openclaw transform lifts it onto the
+-- generic `parent_tool_call_id`, and the dispatcher then nests exactly as it
+-- does for the claudeCode seam above.
+h.describe("acp integration: openclaw subagent tool nesting", function()
+  local OC = require("emeth.integrations.openclaw")
+  local OC_PARENT = "call_oc_parent" -- the subagent card's tool call on the main session
+  local OC_CHILD = "child-oc"
+
+  --- Emit through the openclaw transform, as the real dispatch does.
+  local function oc_emit(session, update, session_id)
+    OC._transform_update(update)
+    session:_emit("update", update, session_id)
+  end
+
+  --- The subagent card on the main session, then the child session announced.
+  local function oc_spawn(session)
+    oc_emit(session, {
+      sessionUpdate = "tool_call",
+      toolCallId = OC_PARENT,
+      title = "subagent",
+      kind = "think",
+      status = "pending",
+      rawInput = {},
+    }, MAIN)
+    oc_emit(session, {
+      sessionUpdate = "subagent_update",
+      sessionId = OC_CHILD,
+      title = "worker",
+      capabilities = { cancel = vim.empty_dict() },
+      state = { state = "running" },
+    }, MAIN)
+  end
+
+  h.it("nests a child tool call under the subagent card via the lifted meta", function()
+    local session, view = make_setup()
+    oc_spawn(session)
+    oc_emit(session, {
+      sessionUpdate = "tool_call",
+      toolCallId = "oc-t1",
+      title = "exec: command: echo hi",
+      kind = "execute",
+      status = "pending",
+      rawInput = { command = "echo hi" },
+      _meta = {
+        openclaw = {
+          parentToolCallId = OC_PARENT,
+          childSessionKey = "agent:worker:" .. OC_CHILD,
+          spawnedBy = OC_PARENT,
+        },
+      },
+    }, OC_CHILD)
+    h.eq(2, #view.messages, "the child exists as a message")
+    h.eq(false, view.messages[2].visible, "the child call folds under the card")
+    h.eq(1, view.messages[1].metadata.subagent_children, "counted on the parent")
+    h.eq(OC_PARENT, view.messages[2].metadata.parent_tool_call_id, "nested under the spawning call")
+    h.eq("exec", view.messages[2].metadata.tool_call.title, "the title dump still normalized")
+  end)
+
+  h.it("keeps a child tool call top level when the meta is absent", function()
+    local session, view = make_setup()
+    oc_spawn(session)
+    oc_emit(session, {
+      sessionUpdate = "tool_call",
+      toolCallId = "oc-t1",
+      title = "exec: command: echo hi",
+      kind = "execute",
+      status = "pending",
+    }, OC_CHILD)
+    h.is_true(view.messages[2].visible ~= false, "no meta: no nesting")
+    h.is_nil(view.messages[2].metadata.parent_tool_call_id)
+  end)
+end)
+
 restore()
