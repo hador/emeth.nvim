@@ -16,7 +16,6 @@
 --- ACP surface is byte-identical from 2.34.0 to 2.34.2).
 
 local Commands = require("emeth.commands")
-local Message = require("emeth.message")
 local Winbar = require("emeth.ui.winbar")
 
 local M = {}
@@ -240,13 +239,13 @@ function M.setup(session, view)
         Winbar.set_state("ready")
         local summary = k.conversationSummary
         if type(summary) == "string" and summary ~= "" then
-          view:add_message(Message:new("system", summary))
+          view:notice(summary)
         end
       end)
     elseif kind == "summarization_failed" then
       vim.schedule(function()
         Winbar.set_state("ready")
-        view:add_message(Message:new("system", "Compaction failed" .. (k.error and (": " .. tostring(k.error)) or "")))
+        view:notice("Compaction failed" .. (k.error and (": " .. tostring(k.error)) or ""))
       end)
     elseif kind == "display_error" then
       local de = type(k.displayError) == "table" and k.displayError or k
@@ -254,7 +253,7 @@ function M.setup(session, view)
       if type(text) == "string" and text ~= "" and not seen_errors[text] then
         seen_errors[text] = true
         vim.schedule(function()
-          view:add_message(Message:new("system", "⚠ " .. text))
+          view:notice("⚠ " .. text)
         end)
       end
     elseif kind == "turn_end" then
@@ -262,7 +261,7 @@ function M.setup(session, view)
       local details = type(k.turnEnd) == "table" and k.turnEnd.stopDetails or k.stopDetails
       if type(details) == "table" and type(details.message) == "string" and details.message ~= "" then
         vim.schedule(function()
-          view:add_message(Message:new("system", details.message))
+          view:notice(details.message)
         end)
       end
     end
@@ -274,30 +273,22 @@ function M.setup(session, view)
     if method == "_kiro/error/rate_limit" then
       local msg = (params and params.message) or "Request limit reached"
       vim.schedule(function()
-        view:add_message(Message:new("system", "⚠ " .. msg))
+        view:notice("⚠ " .. msg)
       end)
     elseif method == "_kiro/customAgent/not_found" then
       vim.schedule(function()
         local req = (params and params.requestedAgent) or "?"
         local skipped = params and params.skipped
         if type(skipped) == "table" then
-          view:add_message(
-            Message:new(
-              "system",
-              ("Agent '%s' found but unusable (%s): %s"):format(
-                req,
-                skipped.reasonCode or "?",
-                skipped.error or skipped.path or ""
-              )
+          view:notice(
+            ("Agent '%s' found but unusable (%s): %s"):format(
+              req,
+              skipped.reasonCode or "?",
+              skipped.error or skipped.path or ""
             )
           )
         else
-          view:add_message(
-            Message:new(
-              "system",
-              ("Agent '%s' not found; using '%s'"):format(req, (params and params.fallbackAgent) or "default")
-            )
-          )
+          view:notice(("Agent '%s' not found; using '%s'"):format(req, (params and params.fallbackAgent) or "default"))
         end
       end)
     elseif method == "_kiro/customAgent/config_error" then
@@ -305,16 +296,13 @@ function M.setup(session, view)
         local rc = (params and params.reasonCode) or "?"
         if rc == "internal_error" then
           -- Not a user configuration fault — don't present it as one.
-          view:add_message(Message:new("system", "Agent config internal error: " .. ((params and params.path) or "")))
+          view:notice("Agent config internal error: " .. ((params and params.path) or ""))
         else
-          view:add_message(
-            Message:new(
-              "system",
-              ("Invalid agent config (%s): %s%s"):format(
-                rc,
-                (params and params.path) or "?",
-                (params and params.error) and (" — " .. params.error) or ""
-              )
+          view:notice(
+            ("Invalid agent config (%s): %s%s"):format(
+              rc,
+              (params and params.path) or "?",
+              (params and params.error) and (" — " .. params.error) or ""
             )
           )
         end
@@ -329,12 +317,7 @@ function M.setup(session, view)
             if srv.failedAuthorization == true then
               if not announced_auth[name] then
                 announced_auth[name] = true
-                view:add_message(
-                  Message:new(
-                    "system",
-                    ("MCP server '%s' needs authentication — run /mcp-auth %s"):format(name, name)
-                  )
-                )
+                view:notice(("MCP server '%s' needs authentication — run /mcp-auth %s"):format(name, name))
               end
             elseif srv.status ~= "failed" then
               announced_auth[name] = nil
@@ -376,7 +359,7 @@ function M.setup(session, view)
       session:request("_kiro/mcp/resetServer", { serverName = server, startOAuth = true }, function(_, err)
         if err then
           vim.schedule(function()
-            view:add_message(Message:new("system", "MCP auth failed: " .. require("emeth.util").fmt_err(err)))
+            view:notice("MCP auth failed: " .. require("emeth.util").fmt_err(err))
           end)
         end
       end)
@@ -429,7 +412,7 @@ function M.setup(session, view)
     local function fork_at(id)
       if not id then
         vim.schedule(function()
-          view:add_message(Message:new("system", "Couldn't resolve a rewind point for that message."))
+          view:notice("Couldn't resolve a rewind point for that message.")
         end)
         return
       end

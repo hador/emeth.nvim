@@ -495,6 +495,10 @@ function M.handlers(ctx)
         msg.content = { { type = "text", text = text } }
       end)
     else
+      -- Deliberate exception to view:notice: this re-displays plan *content*,
+      -- not an informational notice — stream.plan_uuid tracks it so later plan
+      -- updates can rewrite it in place via update_message, which needs the
+      -- message present at append time (a deferred append would miss it).
       local msg = Message:new("system", text)
       stream.plan_uuid = msg.uuid
       view:add_message(msg)
