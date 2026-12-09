@@ -1262,3 +1262,85 @@ h.describe("ChatView incremental render", function()
     end
   end)
 end)
+
+-- ── ChatView:notice ───────────────────────────────────────────
+-- The informational-transcript path: always deferred one main-loop tick,
+-- opts.check evaluated at append time (staleness guard), opts.metadata lands
+-- on the message. Interactive prompts ride the prompt queue, not this.
+
+local Render = require("emeth.ui.render")
+
+---Drain pending vim.schedule callbacks. notice defers one tick; a notice
+---raised from inside a vim.schedule block needs two passes.
+local function drain(passes)
+  for _ = 1, passes or 1 do
+    vim.wait(0)
+  end
+end
+
+h.describe("ChatView:notice", function()
+  h.it("appends a system message, but only after the deferred tick", function()
+    local view = make_view()
+    view:notice("⏹ Prompt cancelled")
+    h.eq(0, #view:get_messages(), "notice must not append synchronously")
+    drain()
+    local msgs = view:get_messages()
+    h.eq(1, #msgs)
+    h.eq("system", msgs[1].role)
+    h.eq("⏹ Prompt cancelled", msgs[1]:text())
+  end)
+
+  h.it("opts.metadata lands on the message", function()
+    local view = make_view()
+    view:notice("⚠ Rate limit reached", { metadata = { kind = "rate_limit" } })
+    drain()
+    local msgs = view:get_messages()
+    h.eq(1, #msgs)
+    h.eq("rate_limit", msgs[1].metadata.kind)
+  end)
+
+  h.it("opts.check returning false drops the notice", function()
+    local view = make_view()
+    view:notice("⏳ Taking longer than usual…", {
+      check = function()
+        return false
+      end,
+    })
+    drain()
+    h.eq(0, #view:get_messages(), "a check that says no must suppress the notice")
+  end)
+
+  h.it("check is evaluated at append time, not at call time", function()
+    local view = make_view()
+    local alive = true
+    view:notice("⏳ Taking longer than usual…", {
+      check = function()
+        return alive
+      end,
+    })
+    alive = false -- the condition the notice belonged to dies before the tick runs
+    drain()
+    h.eq(0, #view:get_messages(), "a notice whose condition went stale is dropped, never posted")
+  end)
+
+  h.it("is callable from inside a vim.schedule block", function()
+    local view = make_view()
+    vim.schedule(function()
+      view:notice("nested notice")
+    end)
+    drain(2)
+    local msgs = view:get_messages()
+    h.eq(1, #msgs)
+    h.eq("nested notice", msgs[1]:text())
+  end)
+
+  h.it("multi-line text renders via render_system_message", function()
+    local view = make_view()
+    view:notice("first line\nsecond line")
+    drain()
+    local lines = Render.render_message(view:get_messages()[1], view:get_messages())
+    h.eq(2, #lines)
+    h.eq("  first line", tostring(lines[1]))
+    h.eq("  second line", tostring(lines[2]))
+  end)
+end)

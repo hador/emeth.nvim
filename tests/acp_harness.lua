@@ -22,6 +22,7 @@ require("emeth.acp").config = {
 
 local Session = require("emeth.acp.session")
 local Acp = require("emeth.integrations.acp")
+local Message = require("emeth.message")
 
 -- Records keymaps bound directly by the integration (e.g. <C-c>), keyed by the
 -- normal-mode lhs. Reset by each `install()` so files can't see each other's.
@@ -50,6 +51,17 @@ function M.make_view()
   function view:add_message(msg)
     stamp(self, msg)
     table.insert(self.messages, msg)
+  end
+
+  -- Mirror of ChatView:notice (deferred system-message append); M.flush drains it.
+  function view:notice(text, opts)
+    opts = opts or {}
+    vim.schedule(function()
+      if opts.check and not opts.check() then
+        return
+      end
+      self:add_message(Message:new("system", text, opts.metadata))
+    end)
   end
 
   function view:insert_message_after(after_uuid, msg)

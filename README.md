@@ -545,6 +545,7 @@ These are the parts of emeth an extension may rely on; anything else (`view` int
 
 | API | Purpose |
 |-----|---------|
+| `view:notice(text, opts?)` | Post a non-interactive informational notice (errors, cancellations, announcements) in the transcript; always deferred one tick, so callers never schedule themselves. `opts.check` is evaluated at append time and suppresses the notice if the condition stopped holding; `opts.metadata` attaches data to the message. Interactive prompts (tool permissions, elicitation) go through the prompt queue, not this. |
 | `view.integration.set_steer_state(message_id, state, opts?) → found` | Move the steer marker of the message a `"queued"` outcome tagged: `"steered"` once the agent injects it, `"not_delivered"` if the turn ends first. `opts.only_if_queued` leaves a message that already moved on. kiro-cli uses it. |
 | `view.integration.settle_turn() → settled` | End a turn the agent started on its own (no prompt in flight): the winbar returns to ready. For agents that signal that end in their own way; the generic path already settles on the result `usage_update` (the one carrying `cost`). A no-op while a prompt is in flight or nothing is running. |
 | `view.integration.session_id() → id\|nil` | The session the transcript belongs to. |

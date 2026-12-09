@@ -1,6 +1,7 @@
 --- ChatView — owns result buffer + input buffer, manages messages and rendering.
 
 local Line = require("emeth.ui.line")
+local Message = require("emeth.message") -- no deps; no cycle
 local PasteFold = require("emeth.ui.paste_fold")
 local Render = require("emeth.ui.render")
 local Timestamps = require("emeth.ui.timestamps")
@@ -329,6 +330,30 @@ function ChatView:add_message(msg)
   local idx = #self.messages
   self._dirty_from = self._dirty_from and math.min(self._dirty_from, idx) or idx
   self:_schedule_render()
+end
+
+---@class chat_ui.NoticeOpts
+---@field check? fun(): boolean  evaluated at append time; false suppresses the notice
+---@field metadata? chat_ui.MessageMetadata
+---Post a non-interactive informational notice in the transcript: errors,
+---cancellation markers, rate limits, announcements. This is the single path
+---for "the system says something"; INTERACTIVE prompts (tool permissions,
+---elicitation) do not go through here — they ride the prompt queue.
+---
+---Scheduling contract: the append is always deferred one main-loop tick
+---(vim.schedule), so callers may invoke it from any context and never need
+---to schedule themselves. Order among notices is call order; a notice lands
+---after any synchronous work the caller does in the current tick.
+---@param text string  the notice body, fully composed by the caller (multi-line ok)
+---@param opts? chat_ui.NoticeOpts
+function ChatView:notice(text, opts)
+  opts = opts or {}
+  vim.schedule(function()
+    if opts.check and not opts.check() then
+      return -- stale: the condition the notice belonged to no longer holds
+    end
+    self:add_message(Message:new("system", text, opts.metadata))
+  end)
 end
 
 ---Insert `msg` directly after the message `after_uuid` (appends when that
