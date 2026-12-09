@@ -272,6 +272,19 @@ function M.setup_integration(view, session)
     return true
   end
 
+  ---Reset the transcript at a session boundary: the view, the per-turn stream
+  ---state, and the winbar's context %. The context % belongs to the session
+  ---being left — a stale one must not survive into the new session when the
+  ---next usage snapshot isn't fresh — so both boundary paths (the lifecycle
+  ---clear and new_session) run the trio together. rewind deliberately keeps a
+  ---partial variant: its deferred clear and missing clear_context are
+  ---intentional (the old transcript stays up until the fork replay is ready).
+  local function reset_session_boundary()
+    view:clear()
+    reset_state()
+    Winbar.clear_context()
+  end
+
   -- ── Remote session list ─────────────────────────────────────────
   -- Pull the agent's own `session/list` into the local index, once per
   -- successful lifecycle (and on the picker's `S`). Enrichment only: the
@@ -411,11 +424,7 @@ function M.setup_integration(view, session)
   ---@param cb? fun(err: any)
   local function with_lifecycle(opts, action, cb)
     if opts.clear then
-      view:clear()
-      reset_state()
-      -- Session boundary: a context % from the session being left must not
-      -- survive into the new one when the next usage snapshot isn't fresh.
-      Winbar.clear_context()
+      reset_session_boundary()
     end
     -- A load's replay is the whole history in one burst of updates: paint it on an interval, not
     -- per update (see ChatView:hold_render). Released when the lifecycle settles, superseded or
@@ -1374,11 +1383,9 @@ function M.setup_integration(view, session)
       if session.session_id then
         session:close(session.session_id)
       end
-      view:clear()
-      reset_state()
-      -- Session boundary: same staleness fix as with_lifecycle's clear block
-      -- (new_session doesn't ride that path, so it clears here).
-      Winbar.clear_context()
+      -- new_session doesn't ride with_lifecycle's clear path, so the boundary
+      -- reset happens here instead — after the close above, same order as load.
+      reset_session_boundary()
       lifecycle({}, function(opts, done)
         session:new_session(opts, function(err)
           if not err then
