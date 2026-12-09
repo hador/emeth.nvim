@@ -256,6 +256,22 @@ function M.setup_integration(view, session)
     stream = new_stream()
   end
 
+  ---End an unsolicited turn: with no prompt in flight (its response owns
+  ---settling) and the winbar in an active state, flip it back to ready.
+  ---Returns whether it settled. Two entry points share this body: the
+  ---usage_update settle in the update handler (the result usage carrying
+  ---`cost` is an unsolicited turn's end marker) and the public `settle_turn`
+  ---escape hatch for agents that signal the end some other way. One copy
+  ---means a new activity state only has to be recognized once.
+  ---@return boolean settled
+  local function settle_unsolicited_turn()
+    if prompts_in_flight > 0 or not (activity == "generating" or activity == "thinking" or activity == "cancelled") then
+      return false
+    end
+    set_activity("idle")
+    return true
+  end
+
   -- ── Remote session list ─────────────────────────────────────────
   -- Pull the agent's own `session/list` into the local index, once per
   -- successful lifecycle (and on the picker's `S`). Enrichment only: the
@@ -879,16 +895,11 @@ function M.setup_integration(view, session)
     -- has no `session/prompt` response to settle it, so the flip above would
     -- strand the winbar in "generating". Its end is the turn result's
     -- `usage_update` -- the only one that carries `cost` -- which the agent sends
-    -- after the turn's last chunk, cancelled or not. With a prompt in flight the
-    -- response owns settling, so this stays out of the way.
-    if
-      not from_subagent
-      and update.sessionUpdate == "usage_update"
-      and type(update.cost) == "table"
-      and prompts_in_flight == 0
-      and (activity == "generating" or activity == "thinking" or activity == "cancelled")
-    then
-      set_activity("idle")
+    -- after the turn's last chunk, cancelled or not. Whether a settle is
+    -- appropriate (no prompt in flight — its response owns settling — and an
+    -- active state to leave) is the shared guard's decision, not this block's.
+    if not from_subagent and update.sessionUpdate == "usage_update" and type(update.cost) == "table" then
+      settle_unsolicited_turn()
     end
 
     local handler = update_handlers[update.sessionUpdate]
@@ -987,13 +998,7 @@ function M.setup_integration(view, session)
     ---since its response owns settling, and when nothing is running.
     ---@return boolean settled
     settle_turn = function()
-      if
-        prompts_in_flight > 0 or not (activity == "generating" or activity == "thinking" or activity == "cancelled")
-      then
-        return false
-      end
-      set_activity("idle")
-      return true
+      return settle_unsolicited_turn()
     end,
   }
 
