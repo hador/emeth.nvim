@@ -714,10 +714,10 @@ end
 
 ---Run `fn` with conceallevel 0 on every window showing `buf`, restoring each afterwards (without firing
 ---OptionSet). With conceallevel > 0, nvim's treesitter highlighter re-parses the changed rows (injections
----included) synchronously on every buffer write, for queries using `conceal_lines` such as markdown's code
----fences: a load writes one message at a time, so a ~1k-event transcript paid seconds of parsing (1.2 s and
----4.1 s measured with render-markdown's conceallevel=3; ~0.12 s without). Nothing redraws in between, so the
----toggle is invisible.
+---included) synchronously on every buffer write, for queries that hide lines via concealment, such as
+---markdown's code fences: a load writes one message at a time, so a ~1k-event transcript paid seconds of
+---parsing (1.2 s and 4.1 s measured with render-markdown's conceallevel=3; ~0.12 s without). Nothing
+---redraws in between, so the toggle is invisible.
 ---@param buf integer
 ---@param fn fun()
 local function without_conceal(buf, fn)

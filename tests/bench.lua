@@ -328,7 +328,7 @@ end
 -- ── concealed transcript ───────────────────────────────────────
 -- render-markdown leaves the transcript window at conceallevel=3, and with conceal on nvim's treesitter
 -- highlighter re-parses the changed rows on every write (markdown's query hides code-fence lines with
--- conceal_lines). A load writes one message at a time, so this used to cost thousands of parses: 1.2 s and
+-- concealment captures). A load writes one message at a time, so this used to cost thousands of parses: 1.2 s and
 -- 4.1 s for ~1k-event sessions. ChatView now writes at conceallevel 0 (`without_conceal`).
 
 local FENCED = table.concat({
@@ -435,24 +435,20 @@ function M.trickled_load_paints(n, answer_load)
   return paints
 end
 
--- ── conceal_lines per visible row ──────────────────────────────
--- With conceal on, every redraw asks for the window's bottom line, which runs the treesitter highlighter's
--- conceal_lines check on each visible row as its own parse, and each parse walks every inline injection in
--- the buffer. Measuring a screenful of rows after a write does the same work headless.
--- (config.experimental.strip_conceal_lines highlights the transcript without that rule.)
+-- ── visible rows after a write ─────────────────────────────────
+-- A redraw measures the window's visible rows, so measuring a screenful of rows after a
+-- write does the same work headless, with conceal on.
 
 local VISIBLE_ROWS = 40 -- about a screenful
 
---- An `n_lines` fenced-markdown transcript in a real sidebar at conceallevel 3, highlighted with or without
---- `conceal_lines`. `run` writes one line at the tail and measures the last VISIBLE_ROWS rows, the work a
---- redraw does per visible row; `close` tears the sidebar down.
+--- An `n_lines` fenced-markdown transcript in a real sidebar at conceallevel 3. `run` writes one line
+--- at the tail and measures the last VISIBLE_ROWS rows, the work a redraw does over the visible rows;
+--- `close` tears the sidebar down.
 ---@param n_lines integer
----@param strip boolean  config.experimental.strip_conceal_lines
 ---@return fun() run, fun() close
-function M.visible_rows_scenario(n_lines, strip)
+function M.visible_rows_scenario(n_lines)
   local Sidebar = require("emeth.layout.sidebar")
   local cfg = vim.deepcopy(require("emeth").config)
-  cfg.experimental = { strip_conceal_lines = strip }
   local v = ChatView:new({ config = cfg })
   local sb = Sidebar:new(cfg)
   sb:open(v)
@@ -479,14 +475,12 @@ function M.visible_rows_scenario(n_lines, strip)
   end
   return run, close
 end
-M.VISIBLE_ROWS = VISIBLE_ROWS
 
 --- Median ms of one `visible_rows_scenario` run (make bench).
 ---@param n_lines integer
----@param strip boolean
 ---@return number ms
-function M.visible_rows_after_write(n_lines, strip)
-  local run, close = M.visible_rows_scenario(n_lines, strip)
+function M.visible_rows_after_write(n_lines)
+  local run, close = M.visible_rows_scenario(n_lines)
   local ms = M.time(run, 9)
   close()
   return ms
@@ -721,18 +715,9 @@ function M.run()
     print(string.format("  updates=%-5d  %4d paints", n, M.trickled_load_paints(n)))
   end
 
-  print(
-    "\nmeasuring 40 visible rows after a write, conceallevel 3 — stock grows with the transcript, stripped ~100x lower:"
-  )
+  print("\nmeasuring 40 visible rows after a write, conceallevel 3:")
   for _, n in ipairs({ 600, 3000, 9000 }) do
-    print(
-      string.format(
-        "  lines=%-5d  stock %7.2f ms   strip_conceal_lines %7.2f ms",
-        n,
-        M.visible_rows_after_write(n, false),
-        M.visible_rows_after_write(n, true)
-      )
-    )
+    print(string.format("  lines=%-5d  %7.2f ms", n, M.visible_rows_after_write(n)))
   end
 
   print("\nsubagent child updates under a mid-transcript card — should be FLAT vs tail size:")

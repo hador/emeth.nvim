@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/hador/emeth.nvim/actions/workflows/ci.yml/badge.svg)](https://github.com/hador/emeth.nvim/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Neovim](https://img.shields.io/badge/Neovim-%E2%89%A5%200.10-green.svg)](https://neovim.io)
+[![Neovim](https://img.shields.io/badge/Neovim-%E2%89%A5%200.13-green.svg)](https://neovim.io)
 
 AI chat sidebar for Neovim, powered by [ACP](https://agentclientprotocol.com).
 
@@ -45,7 +45,7 @@ AI chat sidebar for Neovim, powered by [ACP](https://agentclientprotocol.com).
 
 ## Requirements
 
-- Neovim ≥ 0.10
+- Neovim ≥ 0.13
 - At least one ACP-compatible agent CLI (claude-code, gemini-cli, goose, codex, kiro-cli, opencode, openclaw)
 - Optional: [snacks.nvim] — not required, but recommended. emeth drives its picker directly when present, which unlocks a lot: the session-history picker (`:EmethHistory`) becomes wide and columned with a preview pane, validity badges, a footer hint bar, and per-row actions (rename / forget / delete / sync). Other `vim.ui.select` prompts also pick up snacks' styling. Without it everything still works — pickers fall back to plain `vim.ui.select` (resume only).
 
@@ -160,9 +160,6 @@ require("emeth").setup({
   },
   openclaw = {
     agent = "main",             -- Gateway agent named in session keys (see "openclaw" below)
-  },
-  experimental = {
-    strip_conceal_lines = false, -- transcript highlighting without markdown's conceal_lines (faster redraws, see :h emeth-experimental)
   },
   acp = {
     debug = false,               -- per-session logs in stdpath("state")/emeth/logs/

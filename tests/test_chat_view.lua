@@ -322,8 +322,9 @@ end)
 h.describe("ChatView render with concealing windows", function()
   local Message = require("emeth.message")
 
-  -- With conceallevel > 0, nvim's treesitter highlighter re-parses on every write (conceal_lines);
-  -- the writes happen at conceallevel 0 and the window keeps its own level, with no OptionSet.
+  -- With conceallevel > 0, nvim's treesitter highlighter re-parses on every write (concealment
+  -- captures in the query); the writes happen at conceallevel 0 and the window keeps its own level,
+  -- with no OptionSet.
   h.it("writes at conceallevel 0 and restores the window's level without OptionSet", function()
     local view = make_view()
     local win =

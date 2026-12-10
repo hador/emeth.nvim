@@ -1,6 +1,6 @@
 # Agent Guide — emeth.nvim
 
-ACP (Agent Client Protocol) chat sidebar for Neovim ≥ 0.10. Talks to coding agents
+ACP (Agent Client Protocol) chat sidebar for Neovim ≥ 0.13. Talks to coding agents
 as ACP clients: they are spawned as subprocesses, communicate over JSON-RPC, and emeth
 renders their transcripts in a split sidebar with an edit-able input buffer.
 [README](README.md) is the user-facing source of truth — supported CLIs
