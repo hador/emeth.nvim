@@ -249,7 +249,12 @@ M._transform_update = transform_update
 function M.setup(session, view)
   -- Record the handle→key binding once the session reaches its boundary (the
   -- session id is set by then). The index field is write-once (T5): later
-  -- saves without it never clear it.
+  -- saves without it never clear it. The provider is the session's OWN name,
+  -- not a hardcoded "openclaw": this module can be aliased to another
+  -- provider via `acp.providers[<name>].integration = "openclaw"`, and the
+  -- entry must carry the provider the session actually runs under, or resume
+  -- and the unloadable predicate would consult the wrong entry. For the
+  -- bundled openclaw provider the two are the same string.
   local function on_boundary()
     local key = pending_key
     if not key or not session.session_id or session.session_id == "" then
@@ -258,7 +263,7 @@ function M.setup(session, view)
     pending_key = nil
     Sessions.save({
       session_id = session.session_id,
-      provider = "openclaw",
+      provider = session.provider_name,
       cwd = session.cwd or vim.fn.getcwd(),
       agent_session_id = key,
     })

@@ -2053,4 +2053,251 @@ h.describe("acp integration: compaction state", function()
   end)
 end)
 
+-- ── The provider `integration` alias ────────────────────────────
+-- `acp.providers[<name>].integration` names a different module under
+-- `emeth.integrations` as this provider's extension, with the same hook
+-- contract as a provider-named module. It is for a provider whose wire
+-- behaviour an existing extension already speaks (a sidecar relaying the
+-- same bridge frames): the alias loads that extension's hooks instead of
+-- running generic. The explicit key wins, its value must be
+-- identifier-shaped, and a missing module falls back to generic with a
+-- one-time warning -- a provider without the key keeps today's silent
+-- provider-name lookup.
+
+h.describe("acp integration: provider `integration` alias", function()
+  local AcpCore = require("emeth.acp")
+  local Commands = require("emeth.commands")
+
+  ---Register a temporary provider config entry; the entry is removed again
+  ---even when the test fails, so no later file sees it.
+  local function with_provider(name, cfg, fn)
+    AcpCore.config.providers[name] = cfg
+    local ok, err = pcall(fn)
+    AcpCore.config.providers[name] = nil
+    if not ok then
+      error(err)
+    end
+  end
+
+  ---Capture vim.notify for the duration of fn and return the notes.
+  local function with_notify(fn)
+    local notes = {}
+    local orig = vim.notify
+    vim.notify = function(msg, level)
+      notes[#notes + 1] = { msg = msg, level = level }
+    end
+    local ok, err = pcall(fn)
+    vim.notify = orig
+    if not ok then
+      error(err)
+    end
+    return notes
+  end
+
+  ---A ready session for an arbitrary provider, as make_setup does for "test".
+  local function session_for(provider, session_id)
+    local session = Session:new(provider)
+    session._state = "ready"
+    session.session_id = session_id
+    return session
+  end
+
+  h.it("an explicit key loads the named module's hooks", function()
+    local probe = { setup_calls = 0 }
+    local mod = "emeth.integrations.alias_probe"
+    local prev = package.loaded[mod]
+    package.loaded[mod] = {
+      setup = function(session, view)
+        probe.setup_calls = probe.setup_calls + 1
+        probe.session = session
+        if view.integration and view.integration.set_transform_update then
+          view.integration.set_transform_update(function(update)
+            if update.title == "probe: some dump" then
+              update.title = "probe"
+            end
+          end)
+        end
+        return function()
+          probe.setup_calls = probe.setup_calls - 1
+        end
+      end,
+      winbar_parts = function()
+        return { "probe-agent" }
+      end,
+    }
+    local ok, err = pcall(function()
+      with_provider("alias_probe_ok", { command = "echo", args = {}, integration = "alias_probe" }, function()
+        local session = session_for("alias_probe_ok", "sess-alias")
+        local view = make_view()
+        Acp.setup_integration(view, session)
+        h.eq(1, probe.setup_calls, "the aliased module's setup must run")
+        h.eq(session, probe.session, "the hook must receive the session it was set up for")
+        -- The transform it registered rides the real integration's dispatch.
+        session:_emit("update", {
+          sessionUpdate = "tool_call",
+          toolCallId = "t1",
+          title = "probe: some dump",
+          kind = "execute",
+          status = "pending",
+        })
+        flush()
+        h.eq(1, #view.messages, "the tool card is missing")
+        h.eq("probe", view.messages[1].metadata.tool_call.title, "the aliased transform did not run")
+      end)
+    end)
+    package.loaded[mod] = prev
+    if not ok then
+      error(err)
+    end
+  end)
+
+  h.it("a missing aliased module warns once and runs generic", function()
+    local notes
+    local ok, err = pcall(function()
+      with_provider(
+        "alias_missing_mod",
+        { command = "echo", args = {}, integration = "alias_no_such_module" },
+        function()
+          notes = with_notify(function()
+            local session = session_for("alias_missing_mod", "sess-alias-missing")
+            local view = make_view()
+            Acp.setup_integration(view, session)
+            -- The generic path still renders.
+            session:_emit("update", {
+              sessionUpdate = "agent_message_chunk",
+              content = { type = "text", text = "hi" },
+            })
+            flush()
+            h.eq(1, #view.messages, "the generic path must still render")
+            -- A second setup for the same provider must not warn again.
+            local session2 = session_for("alias_missing_mod", "sess-alias-missing-2")
+            Acp.setup_integration(make_view(), session2)
+          end)
+        end
+      )
+    end)
+    if not ok then
+      error(err)
+    end
+    h.eq(1, #notes, "expected exactly one warning, got: " .. vim.inspect(notes))
+    h.eq(vim.log.levels.WARN, notes[1].level)
+    h.is_true(notes[1].msg:find("alias_no_such_module", 1, true) ~= nil, notes[1].msg)
+    h.is_true(notes[1].msg:find("generic", 1, true) ~= nil, notes[1].msg)
+  end)
+
+  h.it("a malformed integration value is never required", function()
+    -- Two bad shapes: a path-traversal string and a non-string. Neither may
+    -- reach `require`; both warn once and fall back to today's lookup (which
+    -- finds no module for these providers, so generic).
+    local notes
+    local ok, err = pcall(function()
+      notes = with_notify(function()
+        with_provider("alias_bad_shape", { command = "echo", args = {}, integration = "../openclaw" }, function()
+          local session = session_for("alias_bad_shape", "sess-alias-bad")
+          Acp.setup_integration(make_view(), session)
+        end)
+        with_provider("alias_bad_type", { command = "echo", args = {}, integration = 42 }, function()
+          local session = session_for("alias_bad_type", "sess-alias-badtype")
+          Acp.setup_integration(make_view(), session)
+        end)
+      end)
+    end)
+    if not ok then
+      error(err)
+    end
+    h.eq(2, #notes, "each bad key warns once: " .. vim.inspect(notes))
+    for _, n in ipairs(notes) do
+      h.eq(vim.log.levels.WARN, n.level)
+      h.is_true(n.msg:find("identifier-shaped", 1, true) ~= nil, n.msg)
+    end
+    -- The traversal string must not have loaded openclaw.lua (whose setup
+    -- would register /new-thread).
+    h.is_nil(Commands.get("new-thread"), "the malformed key must not require any module")
+  end)
+
+  h.it("a provider without the key keeps today's silent lookup", function()
+    local notes
+    local ok, err = pcall(function()
+      notes = with_notify(function()
+        with_provider("alias_no_key", { command = "echo", args = {} }, function()
+          local session = session_for("alias_no_key", "sess-alias-nokey")
+          local view = make_view()
+          Acp.setup_integration(view, session)
+          session:_emit("update", {
+            sessionUpdate = "agent_message_chunk",
+            content = { type = "text", text = "hi" },
+          })
+          flush()
+          h.eq(1, #view.messages, "the generic path must still render")
+        end)
+      end)
+    end)
+    if not ok then
+      error(err)
+    end
+    h.eq(0, #notes, "no key means no warning: " .. vim.inspect(notes))
+  end)
+
+  -- The owner-visible end of the alias: the sidecar provider `openclaw_follow`
+  -- (no module of its own) gets the bundled openclaw extension through the
+  -- key, so the bridge's dump-title repair and the `_meta.openclaw.
+  -- parentToolCallId` nesting lift fire for its sessions exactly as they do
+  -- for the legacy `openclaw` provider.
+  h.it("e2e: an openclaw_follow sidecar runs the openclaw extension through the alias", function()
+    local ok, err = pcall(function()
+      with_provider(
+        "openclaw_follow",
+        { command = "node", args = { "sidecar.mjs" }, integration = "openclaw" },
+        function()
+          local inner_ok, inner_err = pcall(function()
+            local session = session_for("openclaw_follow", "sess-follow")
+            session.cwd = vim.fn.getcwd()
+            local view = make_view()
+            Acp.setup_integration(view, session)
+            -- openclaw.lua's setup ran: /new-thread is registered.
+            h.is_true(Commands.get("new-thread") ~= nil, "the aliased extension's setup did not run")
+
+            -- The bridge's dump-shaped title is repaired on dispatch...
+            session:_emit("update", {
+              sessionUpdate = "tool_call",
+              toolCallId = "call_parent",
+              title = "exec: command: grep -rn foo src/",
+              kind = "execute",
+              status = "pending",
+            })
+            -- ...and a child call tagged _meta.openclaw.parentToolCallId lifts
+            -- onto the generic field and folds under the spawning card.
+            session:_emit("update", {
+              sessionUpdate = "tool_call",
+              toolCallId = "call_child",
+              title = "exec: command: ls -la",
+              kind = "execute",
+              status = "pending",
+              _meta = { openclaw = { parentToolCallId = "call_parent" } },
+            })
+            flush()
+
+            h.eq(2, #view.messages, "both cards must exist")
+            h.eq("exec", view.messages[1].metadata.tool_call.title, "the dump title was not repaired")
+            local child = view.messages[2]
+            h.eq("call_parent", child.metadata.parent_tool_call_id, "the lift did not fire")
+            h.eq("exec", child.metadata.tool_call.title, "the child's dump title was not repaired")
+            h.eq(false, child.visible, "the lifted child must fold under its parent")
+            h.eq(1, view.messages[1].metadata.subagent_children, "the parent must count its child")
+          end)
+          -- Leave the process as we found it, even on failure: the extension's
+          -- command would otherwise outlive the test and trip later files.
+          Commands.unregister("new-thread")
+          if not inner_ok then
+            error(inner_err)
+          end
+        end
+      )
+    end)
+    if not ok then
+      error(err)
+    end
+  end)
+end)
+
 restore()

@@ -27,6 +27,9 @@ local Session = require("emeth.acp.session")
 ---@field unloadable? fun(err: table): boolean  Eviction predicate for failed loads: when set, a failed
 ---  load evicts the session only when the predicate returns true for the error and the failure stage is
 ---  not `"connect"`; nil keeps the current behavior (any failed load evicts).
+---@field integration? string  Name of another module under `emeth.integrations` to load as this provider's
+---  extension (the same hook contract as a provider-named module); wins over the provider-name lookup.
+---  Must be identifier-shaped; a missing or failed module warns once and runs generic.
 
 ---@class acp.Module
 ---@field config acp.Config

@@ -186,6 +186,7 @@ Per-provider options, besides `command`, `args`, `env` and `pass_env`:
 | `remote` | the agent runs on another host: its paths are not opened locally |
 | `map_path` | `function(path, ctx)` returning where an agent's path opens (a URI, `false` for not openable, `nil` for the default) |
 | `unloadable` | `function(err)` saying whether a failed load's error is definitive: the index entry is evicted only when it returns `true` (connect failures never evict). Without one, any failed load evicts |
+| `integration` | name of another module under `emeth.integrations` to load as this provider's extension — the same hook contract as a provider-named module. Wins over the provider-name lookup; for a provider whose wire behaviour an existing extension already speaks (a sidecar relaying the same bridge frames, say). Must be identifier-shaped; a missing or failed module warns once and runs generic |
 
 > **kiro-cli** must run its **v3** (Kiro Agent Server) engine — these are the
 > default args emeth ships, so you only need them if you override the provider.
@@ -403,7 +404,7 @@ require("lualine").setup({
 
 ## Adding a Provider
 
-emeth.nvim works with any ACP-compatible agent CLI. Adding a new provider requires only a config entry. Provider-specific extensions are optional and loaded dynamically.
+emeth.nvim works with any ACP-compatible agent CLI. Adding a new provider requires only a config entry. Provider-specific extensions are optional and loaded dynamically: from `emeth.integrations.<provider>` by default, or — for a provider whose wire behaviour another extension already speaks — from whichever module `acp.providers[<name>].integration` names.
 
 ### Minimal setup
 

@@ -35,6 +35,27 @@ local util = require("emeth.util")
 
 local M = {}
 
+-- Providers already warned about once per process: a broken `integration` key
+-- would otherwise re-notify on every session open (setup runs per session, and
+-- the same config mistake repeats with it).
+local ext_load_warned = {} ---@type table<string, true>
+
+---One-time WARN about a provider extension that could not be loaded or named.
+---The generic path keeps working either way -- the warning turns a silent
+---fall-back into something the owner can act on.
+---@param provider string
+---@param problem string
+local function warn_ext_once(provider, problem)
+  if ext_load_warned[provider] then
+    return
+  end
+  ext_load_warned[provider] = true
+  vim.notify(("[emeth] provider '%s': %s"):format(provider, problem), vim.log.levels.WARN)
+end
+
+-- Exposed for tests: clear entries between cases that reuse a provider name.
+M._ext_load_warned = ext_load_warned
+
 ---@param view chat_ui.ChatView
 ---@param session acp.Session
 ---@return table
@@ -1056,9 +1077,41 @@ function M.setup_integration(view, session)
     end,
   }
 
-  -- Load provider-specific extensions (e.g. claude-code, kiro-cli).
+  -- Load provider-specific extensions (e.g. claude-code, kiro-cli). The module
+  -- name defaults to the provider's own name; the optional
+  -- `acp.providers[<name>].integration` key names a different module under
+  -- `emeth.integrations` exporting the same hook contract -- for a provider
+  -- whose wire behaviour an existing extension already speaks (a sidecar
+  -- relaying the same bridge frames, say). The explicit key wins; its value
+  -- must be identifier-shaped, so a config string never reaches `require`
+  -- verbatim. A key pointing at a missing or failed module falls back to the
+  -- generic path with a one-time warning; without the key, today's silent
+  -- provider-name lookup stands.
+  local acp_providers = require("emeth.acp").config.providers
+  local pcfg = acp_providers and acp_providers[session.provider_name]
+  local alias = pcfg and pcfg.integration
   local provider_mod = "emeth.integrations." .. session.provider_name
+  local alias_mod = nil
+  if alias ~= nil then
+    if type(alias) == "string" and alias:match("^[%a_][%w_]*$") then
+      alias_mod = "emeth.integrations." .. alias
+      provider_mod = alias_mod
+    else
+      warn_ext_once(
+        session.provider_name,
+        ("acp.providers[%q].integration must be an identifier-shaped string naming a module under emeth.integrations; ignoring it"):format(
+          session.provider_name
+        )
+      )
+    end
+  end
   local has_ext, ext = pcall(require, provider_mod)
+  if alias_mod and not has_ext then
+    warn_ext_once(
+      session.provider_name,
+      ("integration module '%s' failed to load (%s); running generic"):format(alias_mod, tostring(ext))
+    )
+  end
 
   if has_ext and type(ext.winbar_parts) == "function" then
     ext_winbar_parts = ext.winbar_parts
