@@ -280,6 +280,41 @@ local function tool_display(item, msg)
       param = nil
     end
   end
+  -- A title can be a clamping of the very param below: `<name>: <first N chars>…`.
+  -- The contains-check above cannot catch that -- a cut title never contains the
+  -- full param -- so the row would print the command prefix twice. Suppress it
+  -- only when the title demonstrably summarizes THIS param: the label came from
+  -- the title (not a summary, not the bare name), it opens with the tool's own
+  -- name, and the remainder -- minus a trailing ellipsis marker -- matches the
+  -- param's first physical line as a prefix, in either direction. Everything
+  -- else keeps the param: a custom or dissimilar title never hides it. As on
+  -- the summary path, the withheld entry keeps the full invocation reachable
+  -- under K -- the header no longer carries it, and a tool's body is its output,
+  -- not its invocation.
+  if param and title and not summary then
+    local rest = title:match("^" .. vim.pesc(name) .. ": ([^\n]+)")
+    if rest then
+      -- One trailing ellipsis marker at most: `…` (what the clamps append) or a
+      -- plain `...`. Stripping is safe either way -- the prefix check below has
+      -- to pass before anything is suppressed.
+      local bare = rest
+      for _, marker in ipairs({ "…", "..." }) do
+        if bare:sub(-#marker) == marker then
+          bare = bare:sub(1, #bare - #marker)
+          break
+        end
+      end
+      local first = param:match("^[^\n]*")
+      -- Character-wise, so a multibyte clamp boundary cannot fake a match.
+      if bare ~= "" and first ~= "" then
+        local rest_n, first_n = vim.fn.strchars(bare), vim.fn.strchars(first)
+        if vim.fn.strcharpart(first, 0, rest_n) == bare or vim.fn.strcharpart(bare, 0, first_n) == first then
+          withheld[#withheld + 1] = param
+          param = nil
+        end
+      end
+    end
+  end
   local full_label, full_param = label, param
   local hidden, cut
   label, hidden, cut = clamp_header(label, max)

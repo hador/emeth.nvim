@@ -882,6 +882,110 @@ h.describe("Render tool header param", function()
   end)
 end)
 
+-- Some bridges send the title as a truncation of the command itself
+-- (`exec: <first N chars>…`). The renderer then appended the same command
+-- after it -- the prefix printed twice, once clamped in the title and once
+-- clamped as the param. The param is suppressed only when the title
+-- demonstrably summarizes it; a custom or dissimilar title keeps it.
+h.describe("render: a truncated title suppresses the redundant param", function()
+  local function exec_msg(cmd, title, desc)
+    return Message:new("assistant", {
+      type = "tool_use",
+      name = "exec",
+      id = "x1",
+      input = { command = cmd, description = desc },
+      status = "completed",
+    }, {
+      tool_call = {
+        toolCallId = "x1",
+        kind = "execute",
+        status = "completed",
+        title = title,
+        rawInput = { command = cmd },
+      },
+    })
+  end
+
+  local function render(msg)
+    return table.concat(vim.tbl_map(tostring, Render.render_message(msg, {})), "\n")
+  end
+
+  local function expand(msg)
+    msg.metadata._expanded = true
+    return render(msg)
+  end
+
+  h.it("prints a long title that truncates the param once, not twice", function()
+    local cmd = "grep -rn " .. string.rep("SignalPresentation ", 8) .. "src/"
+    h.is_true(vim.fn.strchars(cmd) > 100, "test command must outlast the clamp")
+    local prefix = vim.fn.strcharpart(cmd, 0, 60)
+    local row = tostring(Render.render_message(exec_msg(cmd, "exec: " .. prefix .. "…"), {})[1])
+    -- The command text appears exactly once: in the title, never appended after it.
+    local _, count = row:gsub(vim.pesc(prefix), "")
+    h.eq(1, count, "command prefix printed twice: " .. row)
+    -- The clamped param slice must not follow the title at all.
+    h.is_true(row:find(vim.fn.strcharpart(cmd, 0, 100), 1, true) == nil, "param re-appended: " .. row)
+    h.is_true(row:find("…", 1, true) ~= nil, "the title's own ellipsis stays: " .. row)
+  end)
+
+  h.it("keeps the full command reachable under K once the param is suppressed", function()
+    local cmd = "grep -rn " .. string.rep("SignalPresentation ", 8) .. "src/"
+    local out = expand(exec_msg(cmd, "exec: " .. vim.fn.strcharpart(cmd, 0, 60) .. "…"))
+    h.is_true(out:find(cmd, 1, true) ~= nil, "full command unreachable: " .. out)
+    h.is_true(out:find("```bash", 1, true) ~= nil, "the body fences it as the invocation: " .. out)
+  end)
+
+  h.it("suppresses in the symmetric direction too: a longer rest starting with the param's line", function()
+    -- The param's first line is a prefix of the title's rest; the param itself is
+    -- not contained in the label (it carries a second line), so the
+    -- contains-dedupe cannot catch this one.
+    local msg = exec_msg("make test\nmake install", "exec: make test all variants")
+    local row = tostring(Render.render_message(msg, {})[1])
+    h.is_true(row:find("make install", 1, true) == nil, "param leaked into the header: " .. row)
+    local out = expand(msg)
+    h.is_true(out:find("make install", 1, true) ~= nil, "the withheld lines are unreachable: " .. out)
+  end)
+
+  h.it("strips a plain `...` marker as well as the clamps' `…`", function()
+    local cmd = "grep -rn " .. string.rep("abc ", 20) .. "src"
+    local row = tostring(Render.render_message(exec_msg(cmd, "exec: " .. cmd:sub(1, 40) .. "..."), {})[1])
+    h.is_true(row:find(cmd, 1, true) == nil, "param re-appended: " .. row)
+  end)
+
+  h.it("matches on characters, so a multibyte clamp boundary is handled", function()
+    local cmd = string.rep("é", 80)
+    local prefix = vim.fn.strcharpart(cmd, 0, 40)
+    local row = tostring(Render.render_message(exec_msg(cmd, "exec: " .. prefix .. "…"), {})[1])
+    local _, count = row:gsub(vim.pesc(prefix), "")
+    h.eq(1, count, "prefix printed twice: " .. row)
+  end)
+
+  h.it("keeps the param for a custom or dissimilar title", function()
+    -- No `exec: ` shape at all: a custom title keeps its param.
+    local row = tostring(Render.render_message(exec_msg("ls -la /tmp", "checking the tree"), {})[1])
+    h.is_true(row:find("ls -la /tmp", 1, true) ~= nil, "param was dropped: " .. row)
+    -- The shape is there, but the rest says something else entirely.
+    local row2 = tostring(Render.render_message(exec_msg("ls -la /tmp", "exec: listing done"), {})[1])
+    h.is_true(row2:find("ls -la /tmp", 1, true) ~= nil, "param was dropped: " .. row2)
+    -- Right shape and words, wrong boundary: not a prefix of the param.
+    local row3 = tostring(Render.render_message(exec_msg("grep -rn foo src/", "exec: grep -rn bar src/"), {})[1])
+    h.is_true(row3:find("grep -rn foo src/", 1, true) ~= nil, "param was dropped: " .. row3)
+  end)
+
+  h.it("leaves the summary path alone when a summary is present", function()
+    -- The summary still wins over a truncating title, and the withheld invocation
+    -- stays the title -- the new rule only speaks when there is no summary.
+    local cmd = "grep -rn " .. string.rep("x", 120)
+    local title = "exec: " .. cmd:sub(1, 40) .. "…"
+    local msg = exec_msg(cmd, title, "Find the signal API")
+    local row = tostring(Render.render_message(msg, {})[1])
+    h.is_true(row:find("Find the signal API", 1, true) ~= nil, "summary missing: " .. row)
+    h.is_true(row:find("grep -rn", 1, true) == nil, "command leaked into the header: " .. row)
+    local out = expand(msg)
+    h.is_true(out:find(title, 1, true) ~= nil, "the title as the withheld invocation is gone: " .. out)
+  end)
+end)
+
 h.describe("Render._best_str_param (tool header hint)", function()
   h.it("prefers the well-known keys, then the first short string by key name, the same every time", function()
     h.eq("ls", Render._best_str_param({ zeta = "z", command = "ls" }))
