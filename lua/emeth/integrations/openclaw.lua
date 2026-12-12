@@ -11,6 +11,17 @@
 --- decides resumability, so the store is `always_valid` (no `transcript_path`).
 --- There is deliberately no rewind surface (design D3 — omission is the
 --- mechanism).
+---
+--- Mid-run steering (T-Q4b phase 1): this module registers
+--- `integration.set_steering` unconditionally — `session/steer` → the
+--- sidecar's `chat.send {queueMode:"steer"}` custody ack, rendered "queued"
+--- (kiro-style honesty: ack = custody, not consumption), with the
+--- no-active-run refusal mapped to "promptRequired" so core resends as a
+--- normal prompt it owns. Steering is advertised to every backend, not gated
+--- on the sidecar's initialize `_meta.openclaw.steering` advertisement: a
+--- backend that can't steer (e.g. the legacy `openclaw acp` bridge) simply
+--- fails the request — the error rides through to the user, worst case
+--- nothing happens.
 
 local Commands = require("emeth.commands")
 local Sessions = require("emeth.sessions")
@@ -292,11 +303,80 @@ function M.setup(session, view)
     view.integration.set_transform_update(transform_update)
   end
 
+  -- ── Steering (T-Q4b phase 1) ──────────────────────────────────
+  -- The sidecar exposes `session/steer`: it maps to the Gateway's
+  -- `chat.send {queueMode:"steer"}` against the bound session and returns the
+  -- input's custody ack immediately (ack = acceptance, not consumption). Two
+  -- structural outcomes, no invented wire semantics:
+  --   { steered: true, runId }        a run was active; the input is in Gateway
+  --                                  custody (injected into it, or queued behind
+  --                                  it) → "queued": the honest kiro-style
+  --                                  rendering — consumption is NOT confirmed at
+  --                                  ack time, so the message stays "queued"
+  --                                  until a steer lifecycle event flips it (the
+  --                                  sidecar grows receipt events later).
+  --   { steered: false, activeRun: false }
+  --                                  no run was active: the sidecar did NOT send
+  --                                  (a send would start a turn the client must
+  --                                  then resend = duplicate) → "promptRequired"
+  --                                  → core resends it as a normal prompt it owns.
+  -- Support is advertised unconditionally (owner's call, T-Q4c): gating on
+  -- the initialize advertisement would only serve the one non-public shape
+  -- (our shim). A backend that can't steer (the legacy `openclaw acp`
+  -- bridge: `session/steer` is an unknown method) simply fails the request —
+  -- the error rides through `cb(nil, err)` and core renders it. Worst case:
+  -- nothing happens.
+  if view.integration and view.integration.set_steering then
+    view.integration.set_steering({
+      supported = true,
+      steer = function(prompt, text, cb)
+        -- Phase-1 parity with kiro: the sidecar's prompt lane is text-first;
+        -- fold any @-attached resource_link paths into the message text.
+        local message = text or ""
+        local files = {}
+        for _, item in ipairs(prompt or {}) do
+          if item.type == "resource_link" and type(item.uri) == "string" then
+            files[#files + 1] = (item.uri:gsub("^file://", ""))
+          end
+        end
+        if #files > 0 then
+          message = message .. "\n\nAttached files:\n" .. table.concat(files, "\n")
+        end
+        session:request("session/steer", {
+          sessionId = session.session_id,
+          message = message,
+        }, function(result, err)
+          if err then
+            cb(nil, err)
+            return
+          end
+          if type(result) ~= "table" then
+            cb(nil, "malformed session/steer reply: expected an object")
+            return
+          end
+          if result.steered == true then
+            -- Custody ack: accepted into the running turn / its queue, not yet
+            -- consumed. `runId` is the input's public identity (message id).
+            cb("queued", nil, { message_id = type(result.runId) == "string" and result.runId or nil })
+          elseif result.activeRun == false then
+            -- No run was active and the sidecar sent nothing: core resends.
+            cb("promptRequired")
+          else
+            cb(nil, "session/steer returned an unexpected reply")
+          end
+        end)
+      end,
+    })
+  end
+
   return function()
     session:off("boundary", on_boundary)
     Commands.unregister("new-thread")
     if view.integration and view.integration.set_transform_update then
       view.integration.set_transform_update(nil)
+    end
+    if view.integration and view.integration.set_steering then
+      view.integration.set_steering(nil)
     end
     fresh_pending = false
     pending_key = nil
