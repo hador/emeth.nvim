@@ -46,8 +46,10 @@ AI chat sidebar for Neovim, powered by [ACP](https://agentclientprotocol.com).
 ## Requirements
 
 - Neovim ≥ 0.13
-- At least one ACP-compatible agent CLI (claude-code, gemini-cli, goose, codex, kiro-cli, opencode, openclaw)
+- At least one ACP-compatible agent CLI (claude-code, gemini-cli, goose, codex, kiro-cli, opencode, rovo, openclaw)
 - Optional: [snacks.nvim] — not required, but recommended. emeth drives its picker directly when present, which unlocks a lot: the session-history picker (`:EmethHistory`) becomes wide and columned with a preview pane, validity badges, a footer hint bar, and per-row actions (rename / forget / delete / sync). Other `vim.ui.select` prompts also pick up snacks' styling. Without it everything still works — pickers fall back to plain `vim.ui.select` (resume only).
+
+For [Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta), run `rovo login` in a terminal before opening `:Emeth rovo`.
 
 ## Installation
 
@@ -171,6 +173,7 @@ require("emeth").setup({
       ["codex"]       = { command = "npx", args = { "-y", "@zed-industries/codex-acp" } },
       ["kiro-cli"]    = { command = "kiro-cli", args = { "acp", "--agent-engine=v3", "--auth-method=cli" } },
       ["opencode"]    = { command = "opencode", args = { "acp" } },
+      ["rovo"]        = { command = "rovo", args = { "acp" } },
       ["openclaw"]    = { command = "openclaw", args = { "acp", "--no-prefix-cwd" } },
     },
   },

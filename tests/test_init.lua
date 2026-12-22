@@ -5,6 +5,14 @@ local h = require("tests.helpers")
 local emeth = require("emeth")
 emeth.setup({})
 
+h.describe("Rovo provider registration", function()
+  h.it("uses the standalone Rovo CLI in ACP mode", function()
+    local session = require("emeth.acp").create_session("rovo")
+    h.eq("rovo", session.client.config.command)
+    h.eq({ "acp" }, session.client.config.args)
+  end)
+end)
+
 h.describe("emeth.open without a provider", function()
   h.it("asks which provider when no default_provider is set; cancelling connects nothing", function()
     local saved_default = emeth.config.default_provider
