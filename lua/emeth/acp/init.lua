@@ -92,6 +92,10 @@ local defaults = {
       command = "opencode",
       args = { "acp" },
     },
+    ["rovo"] = {
+      command = "rovo",
+      args = { "acp" },
+    },
     ["openclaw"] = {
       command = "openclaw",
       -- `--no-prefix-cwd`: the bridge would prefix every prompt with

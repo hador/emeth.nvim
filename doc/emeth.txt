@@ -113,7 +113,7 @@ Call `require("emeth").setup(opts)` with any of the following: >lua
           command = "kiro-cli",
           args = { "acp", "--agent-engine=v3", "--auth-method=cli" },
         },
-        -- also claude-code, gemini-cli, goose, codex, opencode, openclaw;
+        -- also claude-code, gemini-cli, goose, codex, opencode, rovo, openclaw;
         -- each takes command, args, env, pass_env, auth_method
       },
     },
